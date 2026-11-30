@@ -723,3 +723,159 @@ describe("bare-data SSE payloads (data: on its own line, pretty-printed JSON)", 
     expect(analysis?.responseMessages[0]?.parts[0]?.text).toBe("ok");
   });
 });
+
+describe("image generation responses", () => {
+  it("parses non-streaming OpenAI images responses with data entries and usage", () => {
+    const request = {
+      model: "gpt-image-2.6",
+      prompt: "一只在月球上喝咖啡的猫",
+      size: "1024x1024",
+      n: 2,
+      output_format: "jpeg",
+    };
+    const response = {
+      created: 1794816255,
+      data: [
+        {
+          b64_json: "QUJD",
+          size: "1024x1024",
+          output_format: "jpeg",
+          revised_prompt: "A cat on the moon",
+        },
+        { url: "https://cdn.example.com/2.png", size: "1024x1024", output_format: "png" },
+      ],
+      usage: {
+        generated_images: 2,
+        total_tokens: 6528,
+        input_tokens: 2432,
+        output_tokens: 4096,
+        input_tokens_details: { cached_tokens: 512 },
+      },
+    };
+    const analysis = analyzeAiResponse({
+      responseText: JSON.stringify(response),
+      requestText: JSON.stringify(request),
+    });
+    expect(analysis?.format).toBe("openai_images");
+    expect(analysis?.streaming).toBe(false);
+    expect(analysis?.complete).toBe(true);
+    expect(analysis?.usage.inputTokens).toBe(2432);
+    expect(analysis?.usage.outputTokens).toBe(4096);
+    expect(analysis?.usage.totalTokens).toBe(6528);
+    expect(analysis?.usage.cacheReadTokens).toBe(512);
+    expect(
+      analysis?.usage.metrics.some((m) => m.key === "usage.generated_images" && m.value === 2),
+    ).toBe(true);
+
+    const responseMessage = analysis?.responseMessages[0];
+    const imageParts = responseMessage?.parts.filter((part) => part.type === "image") ?? [];
+    expect(imageParts).toHaveLength(2);
+    expect(imageParts[0]?.href).toBe("data:image/jpeg;base64,QUJD");
+    expect(imageParts[1]?.href).toBe("https://cdn.example.com/2.png");
+    expect(imageParts[0]?.detail).toContain("1024x1024");
+    expect(
+      responseMessage?.parts.some(
+        (part) => part.type === "data" && part.text === "A cat on the moon",
+      ),
+    ).toBe(true);
+
+    const requestMessage = analysis?.requestMessages[0];
+    expect(requestMessage?.parts[0]?.text).toBe("一只在月球上喝咖啡的猫");
+    expect(requestMessage?.parts.some((part) => part.type === "data")).toBe(true);
+  });
+
+  it("parses generation-status responses with modality token usage", () => {
+    const response = {
+      id: "v1_abc",
+      status: "completed",
+      usage: {
+        total_tokens: 2489,
+        total_input_tokens: 14,
+        input_tokens_by_modality: [{ modality: "text", tokens: 14 }],
+        total_cached_tokens: 0,
+        total_output_tokens: 1136,
+        output_tokens_by_modality: [{ modality: "image", tokens: 747 }],
+        total_thought_tokens: 1339,
+      },
+      created: "2026-10-10T08:26:06Z",
+    };
+    const analysis = analyzeAiResponse({ responseText: JSON.stringify(response) });
+    expect(analysis?.format).toBe("openai_images");
+    expect(analysis?.usage.inputTokens).toBe(14);
+    expect(analysis?.usage.outputTokens).toBe(1136);
+    expect(analysis?.usage.totalTokens).toBe(2489);
+    expect(analysis?.usage.reasoningTokens).toBe(1339);
+    expect(analysis?.complete).toBe(true);
+    expect(analysis?.status).toBe("completed");
+  });
+
+  it("parses image generation streams with completed events", () => {
+    const events = [
+      `event: image_generation.partial_image\ndata: {"type":"image_generation.partial_image","partial_image_index":0,"b64_json":"UEFS"}\n\n`,
+      `event: image_generation.completed\ndata:\n${JSON.stringify(
+        {
+          type: "image_generation.completed",
+          created_at: 1787884326,
+          usage: {
+            prompt_tokens: 19,
+            completion_tokens: 574,
+            total_tokens: 593,
+            input_tokens: 19,
+            output_tokens: 574,
+            input_tokens_details: { cached_tokens: 0 },
+            generated_images: 1,
+          },
+          b64_json: "RklO",
+        },
+        null,
+        2,
+      )}\n\ndata: [DONE]\n`,
+    ].join("");
+    const analysis = analyzeAiResponse({ responseText: events });
+    expect(analysis?.format).toBe("openai_images");
+    expect(analysis?.streaming).toBe(true);
+    expect(analysis?.complete).toBe(true);
+    expect(analysis?.usage.inputTokens).toBe(19);
+    expect(analysis?.usage.outputTokens).toBe(574);
+    expect(analysis?.usage.totalTokens).toBe(593);
+    const imageParts = analysis?.responseMessages[0]?.parts.filter((p) => p.type === "image") ?? [];
+    expect(imageParts[imageParts.length - 1]?.href).toContain("RklO");
+  });
+
+  it("parses minimax image edit streams with url results", () => {
+    const events = [
+      `event: image_edit.partial_succeeded\ndata:\n${JSON.stringify(
+        {
+          type: "image_edit.partial_succeeded",
+          model: "MiniMax-H3-Image",
+          image_index: 0,
+          url: "https://cdn.example.com/edit.jpeg",
+          size: "1024x1024",
+          output_format: "jpeg",
+        },
+        null,
+        2,
+      )}\n\n`,
+      `event: image_edit.completed\ndata:\n${JSON.stringify(
+        {
+          type: "image_edit.completed",
+          model: "MiniMax-H3-Image",
+          usage: {
+            generated_images: 1,
+            total_tokens: 8727,
+            input_tokens: 4631,
+            output_tokens: 4096,
+          },
+          request_id: "req-1",
+        },
+        null,
+        2,
+      )}\n\n`,
+    ].join("");
+    const analysis = analyzeAiResponse({ responseText: events });
+    expect(analysis?.format).toBe("openai_images");
+    expect(analysis?.model).toBe("MiniMax-H3-Image");
+    expect(analysis?.usage.totalTokens).toBe(8727);
+    expect(analysis?.responseMessages[0]?.parts[0]?.href).toBe("https://cdn.example.com/edit.jpeg");
+  });
+});

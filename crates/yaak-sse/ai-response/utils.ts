@@ -113,7 +113,8 @@ export function makeMessage({
       (part.text != null && part.text.length > 0) ||
       part.name != null ||
       part.detail != null ||
-      part.mimeType != null,
+      part.mimeType != null ||
+      part.href != null,
   );
   if (meaningfulParts.length === 0) return null;
   return {

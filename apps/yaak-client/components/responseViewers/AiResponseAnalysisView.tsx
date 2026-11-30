@@ -454,6 +454,10 @@ function PartView({
     );
   }
 
+  if (part.type === "image" && part.href) {
+    return <GeneratedImage part={part} label={t("aiResponse.image")} />;
+  }
+
   if (part.type === "image" || part.type === "audio" || part.type === "file") {
     const label =
       part.type === "image"
@@ -475,12 +479,14 @@ function PartView({
 
   if (part.type === "data" || part.type === "other") {
     if (!part.text) return null;
+    const label =
+      part.name === "settings"
+        ? t("aiResponse.generationSettings")
+        : part.name === "revised_prompt"
+          ? t("aiResponse.revisedPrompt")
+          : (part.name ?? t("aiResponse.data"));
     return (
-      <Disclosure
-        icon="code"
-        label={part.name ?? t("aiResponse.data")}
-        preview={part.text.slice(0, 160).replace(/\s+/g, " ")}
-      >
+      <Disclosure icon="code" label={label} preview={part.text.slice(0, 160).replace(/\s+/g, " ")}>
         <CodeBlock text={part.text} json />
       </Disclosure>
     );
@@ -494,6 +500,34 @@ function PartView({
       text={part.text}
       className="whitespace-pre-wrap wrap-break-word text-[13px] leading-relaxed"
     />
+  );
+}
+
+function GeneratedImage({ part, label }: { part: AiConversationPart; label: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const caption = [part.mimeType, part.detail].filter(Boolean).join(" · ");
+  return (
+    <div className="flex max-w-full min-w-0 flex-col items-start gap-1">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className="block overflow-hidden rounded-xl border border-border-subtle/60 bg-surface-highlight/40 transition-colors hover:border-border"
+      >
+        <img
+          src={part.href}
+          alt={part.detail ?? label}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          className={classNames(
+            "block object-contain",
+            expanded ? "max-h-[480px] max-w-full" : "h-24 w-24 object-cover",
+          )}
+        />
+      </button>
+      {caption && <div className="text-[11px] text-text-subtlest">{caption}</div>}
+    </div>
   );
 }
 
@@ -669,6 +703,7 @@ function outcomeLabel(raw: string, t: (key: string) => string): string {
 function formatLabel(format: AiResponseFormat): string {
   if (format === "openai_chat") return "OpenAI Chat";
   if (format === "openai_responses") return "OpenAI Responses";
+  if (format === "openai_images") return "OpenAI Images";
   if (format === "anthropic") return "Anthropic";
   return "Gemini";
 }

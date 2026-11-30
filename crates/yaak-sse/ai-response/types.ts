@@ -1,4 +1,9 @@
-export type AiResponseFormat = "openai_chat" | "openai_responses" | "anthropic" | "gemini";
+export type AiResponseFormat =
+  | "openai_chat"
+  | "openai_responses"
+  | "openai_images"
+  | "anthropic"
+  | "gemini";
 
 export type AiConversationSource = "request" | "response";
 
@@ -16,6 +21,8 @@ export type AiConversationPartType =
 export interface AiConversationPart {
   type: AiConversationPartType;
   text?: string;
+  /** Renderable image source: an https URL or a data: URL built from base64 payload */
+  href?: string;
   name?: string;
   mimeType?: string;
   detail?: string;

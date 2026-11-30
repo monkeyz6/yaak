@@ -14,6 +14,7 @@ export type SseTextMode =
   | "auto"
   | "openai_chat"
   | "openai_responses"
+  | "openai_images"
   | "anthropic"
   | "gemini"
   | "custom_jsonpath";
@@ -244,6 +245,10 @@ function detectSseTextMode(events: ParsedSsePayload[]): SseTextMode | null {
     ) {
       return "anthropic";
     }
+    const typeStr = type ?? "";
+    if (typeStr.startsWith("image_generation.") || typeStr.startsWith("image_edit.")) {
+      return "openai_images";
+    }
     if (Array.isArray(parsed?.choices)) return "openai_chat";
     if (Array.isArray(parsed?.candidates)) return "gemini";
   }
@@ -287,6 +292,10 @@ function extractReadableFragment(
 
   if (mode === "gemini") {
     return extractGeminiText(parsed, false);
+  }
+
+  if (mode === "openai_images") {
+    return typeof parsed.revised_prompt === "string" ? parsed.revised_prompt : null;
   }
   return null;
 }

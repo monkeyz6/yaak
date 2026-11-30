@@ -81,11 +81,15 @@ export function extractUsageForFormat(
 ): AiUsageSummary {
   const usage = emptyUsage();
 
-  if (format === "openai_chat" || format === "openai_responses") {
+  if (format === "openai_chat" || format === "openai_responses" || format === "openai_images") {
     const raw = recordAt(object, "usage");
     if (raw) {
-      usage.inputTokens = firstNumber(raw, ["prompt_tokens", "input_tokens"]);
-      usage.outputTokens = firstNumber(raw, ["completion_tokens", "output_tokens"]);
+      usage.inputTokens = firstNumber(raw, ["prompt_tokens", "input_tokens", "total_input_tokens"]);
+      usage.outputTokens = firstNumber(raw, [
+        "completion_tokens",
+        "output_tokens",
+        "total_output_tokens",
+      ]);
       usage.totalTokens = numberAt(raw, "total_tokens");
       usage.cacheReadTokens = firstNumber(raw, [
         "prompt_tokens_details.cached_tokens",
@@ -94,6 +98,7 @@ export function extractUsageForFormat(
         "cache_read_tokens",
         "prompt_cache_hit_tokens",
         "cached_tokens",
+        "total_cached_tokens",
       ]);
       usage.cacheWriteTokens = firstNumber(raw, [
         "prompt_tokens_details.cache_write_tokens",
@@ -107,6 +112,7 @@ export function extractUsageForFormat(
         "completion_tokens_details.reasoning_tokens",
         "output_tokens_details.reasoning_tokens",
         "reasoning_tokens",
+        "total_thought_tokens",
       ]);
       usage.audioInputTokens = firstNumber(raw, [
         "prompt_tokens_details.audio_tokens",
@@ -119,6 +125,12 @@ export function extractUsageForFormat(
       usage.serviceTier = stringAt(raw, "service_tier") ?? stringAt(object, "service_tier");
       collectTokenMetrics(raw, "usage", usage.metrics);
       collectCostAmounts(raw, "usage", usage.costAmounts);
+      if (format === "openai_images") {
+        for (const key of ["generated_images", "input_images"]) {
+          const value = numberAt(raw, key);
+          if (value != null) pushMetric(usage.metrics, `usage.${key}`, value);
+        }
+      }
     }
   } else if (format === "anthropic") {
     const raw = recordAt(object, "usage");

@@ -497,6 +497,7 @@ function readableModeLabel(mode: SseTextMode | null): string | null {
   if (mode === "openai_responses") return "OpenAI Responses";
   if (mode === "anthropic") return "Anthropic Messages";
   if (mode === "gemini") return "Gemini Generate Content";
+  if (mode === "openai_images") return "OpenAI Images";
   return null;
 }
 

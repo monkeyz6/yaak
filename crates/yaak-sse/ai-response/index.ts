@@ -6,6 +6,11 @@ import {
 } from "./anthropic";
 import { parseGeminiRequestMessages, parseGeminiResponseObject, parseGeminiStream } from "./gemini";
 import {
+  parseOpenAiImagesRequestMessages,
+  parseOpenAiImagesResponseObject,
+  parseOpenAiImagesStream,
+} from "./images";
+import {
   parseOpenAiChatResponseObject,
   parseOpenAiChatStream,
   parseOpenAiRequestMessages,
@@ -73,11 +78,13 @@ function parseResponseByFormat(
   if (streaming) {
     if (format === "openai_chat") return parseOpenAiChatStream(events);
     if (format === "openai_responses") return parseOpenAiResponsesStream(events);
+    if (format === "openai_images") return parseOpenAiImagesStream(events);
     if (format === "anthropic") return parseAnthropicStream(events);
     return parseGeminiStream(events);
   }
 
   if (object == null) return null;
+  if (format === "openai_images") return parseOpenAiImagesResponseObject(object);
   if (format === "openai_chat") return parseOpenAiChatResponseObject(object);
   if (format === "openai_responses") return parseOpenAiResponsesObject(object);
   if (format === "anthropic") return parseAnthropicResponseObject(object);
@@ -91,6 +98,7 @@ function parseRequestMessages(
   const format = detectRequestFormat(object) ?? responseFormat;
   if (format === "anthropic") return parseAnthropicRequestMessages(object);
   if (format === "gemini") return parseGeminiRequestMessages(object);
+  if (format === "openai_images") return parseOpenAiImagesRequestMessages(object);
   return parseOpenAiRequestMessages(
     object,
     format === "openai_responses" ? "openai_responses" : "openai_chat",
@@ -99,6 +107,19 @@ function parseRequestMessages(
 
 export function detectObjectFormat(object: Record<string, unknown>): AiResponseFormat | null {
   const objectType = stringAt(object, "object") ?? "";
+
+  if (
+    (Array.isArray(object.data) &&
+      object.data.some(
+        (item) =>
+          isRecord(item) && (typeof item.b64_json === "string" || typeof item.url === "string"),
+      )) ||
+    (isRecord(object.usage) &&
+      (Array.isArray((object.usage as Record<string, unknown>).input_tokens_by_modality) ||
+        Array.isArray((object.usage as Record<string, unknown>).output_tokens_by_modality)))
+  ) {
+    return "openai_images";
+  }
   if (
     objectType === "response" ||
     (Array.isArray(object.output) &&
@@ -161,6 +182,9 @@ export function detectStreamFormat(events: ParsedSsePayload[]): AiResponseFormat
     ) {
       return "anthropic";
     }
+    if (type.startsWith("image_generation.") || type.startsWith("image_edit.")) {
+      return "openai_images";
+    }
     if (Array.isArray(object.choices)) return "openai_chat";
     if (Array.isArray(object.candidates)) return "gemini";
   }
@@ -168,6 +192,9 @@ export function detectStreamFormat(events: ParsedSsePayload[]): AiResponseFormat
 }
 
 export function detectRequestFormat(object: Record<string, unknown>): AiResponseFormat | null {
+  if (typeof object.prompt === "string" && object.prompt.length > 0 && object.messages == null) {
+    return "openai_images";
+  }
   if (object.input != null || object.instructions != null) return "openai_responses";
   if (
     object.contents != null ||
