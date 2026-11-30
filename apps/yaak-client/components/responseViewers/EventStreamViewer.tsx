@@ -21,8 +21,9 @@ import {
   useSseSummaryResultKeyPath,
 } from "../../hooks/useSseSummaryResultKeyPath";
 import { isJSON } from "../../lib/contentType";
+import { CopyIconButton } from "../CopyIconButton";
 import { EmptyStateText } from "../EmptyStateText";
-import { AiResponseAnalysisView } from "./AiResponseAnalysisView";
+import { AiResponseAnalysisView, aiResponseOutputText } from "./AiResponseAnalysisView";
 import { Markdown } from "../Markdown";
 import { Button } from "../core/Button";
 import type { DropdownItem } from "../core/Dropdown";
@@ -34,6 +35,7 @@ import { EventViewerRow } from "../core/EventViewerRow";
 import { IconButton } from "../core/IconButton";
 import { IconTooltip } from "../core/IconTooltip";
 import { Input } from "../core/Input";
+import { SegmentedControl } from "../core/SegmentedControl";
 import { Select } from "../core/Select";
 
 interface Props {
@@ -85,6 +87,11 @@ function ActualEventStreamViewer({ response }: Props) {
     namespace: "no_sync",
     key: ["sse_show_reasoning", response.requestId],
     fallback: false,
+  });
+  const aiViewModeSetting = useKeyValue<"visual" | "text">({
+    namespace: "no_sync",
+    key: ["sse_ai_view_mode", response.requestId],
+    fallback: "visual",
   });
   const customJsonPath = summarySettings.resultKeyPathInputValue.trim();
   const events = useResponseBodyEventSource(response);
@@ -277,6 +284,8 @@ function ActualEventStreamViewer({ response }: Props) {
                   fragmentCount={summary.data?.fragmentCount ?? 0}
                   reasoning={summary.data?.reasoning ?? ""}
                   showReasoning={showReasoningSetting.value === true}
+                  aiViewMode={aiViewModeSetting.value ?? "visual"}
+                  onAiViewModeChange={aiViewModeSetting.set}
                   onShowReasoningChange={showReasoningSetting.set}
                 />
               )
@@ -289,6 +298,8 @@ function ActualEventStreamViewer({ response }: Props) {
 
 function SseSummaryFooter({
   aiAnalysis,
+  aiViewMode,
+  onAiViewModeChange,
   customJsonPath,
   detectedMode,
   error,
@@ -301,9 +312,11 @@ function SseSummaryFooter({
   renderMarkdown,
   showReasoning,
   style,
-  summary,
+  summary: extractedSummary,
 }: {
   aiAnalysis: AiResponseAnalysis | null;
+  aiViewMode: "visual" | "text";
+  onAiViewModeChange: (mode: "visual" | "text") => void;
   customJsonPath: string;
   detectedMode: SseTextMode | null;
   error: string | null;
@@ -319,7 +332,12 @@ function SseSummaryFooter({
   summary: string;
 }) {
   const { t } = useTranslation();
-  const hasSummary = fragmentCount > 0;
+  const aiOutputText = useMemo(
+    () => (aiAnalysis != null && fragmentCount === 0 ? aiResponseOutputText(aiAnalysis) : ""),
+    [aiAnalysis, fragmentCount],
+  );
+  const summary = aiOutputText || extractedSummary;
+  const hasSummary = summary.length > 0;
   const hasReasoning = reasoning.length > 0;
   const effectiveDetectedMode = detectedMode ?? aiAnalysis?.format ?? null;
   const detectedFormat = mode === "auto" ? readableModeLabel(effectiveDetectedMode) : null;
@@ -363,34 +381,82 @@ function SseSummaryFooter({
         ? `${t("sse.extractedText")} · ${fixedFormat}`
         : t("sse.extractedText");
 
+  const viewModeControl =
+    aiAnalysis != null ? (
+      <SegmentedControl
+        name="sse-ai-view-mode"
+        label={t("aiResponse.view")}
+        hideLabel
+        size="xs"
+        value={aiViewMode}
+        options={[
+          { value: "text", label: t("aiResponse.text") },
+          { value: "visual", label: t("aiResponse.visual") },
+        ]}
+        onChange={onAiViewModeChange}
+      />
+    ) : null;
+
+  if (aiAnalysis != null && error == null && aiViewMode === "visual") {
+    return (
+      <div style={style} className="min-h-0 overflow-hidden border-t border-border-subtle">
+        <AiResponseAnalysisView
+          analysis={aiAnalysis}
+          compact
+          renderMarkdown={renderMarkdown}
+          showReasoning={showReasoning}
+          toolbar={
+            <>
+              {viewModeControl}
+              <IconButton
+                size="xs"
+                icon="text"
+                iconColor={renderMarkdown ? "primary" : "secondary"}
+                title={t("sse.markdown")}
+                aria-pressed={renderMarkdown}
+                onClick={() => onRenderMarkdownChange(!renderMarkdown)}
+              />
+              {hasSummary && (
+                <CopyIconButton
+                  size="xs"
+                  iconColor="secondary"
+                  title={t("response.copyResponseBody")}
+                  text={summary}
+                />
+              )}
+            </>
+          }
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       style={style}
       className="min-h-0 overflow-hidden border-t border-border-subtle bg-surface grid grid-rows-[auto_minmax(0,1fr)]"
     >
-      <div className="pt-2">
-        <EventDetailHeader
-          actions={actions}
-          title={title}
-          copyText={hasSummary ? summary : undefined}
-        />
+      <div className="flex min-w-0 items-start gap-2 pt-2">
+        <div className="min-w-0 flex-1">
+          <EventDetailHeader
+            actions={actions}
+            title={title}
+            copyText={hasSummary ? summary : undefined}
+          />
+        </div>
+        {viewModeControl && (
+          <div className="flex h-xs shrink-0 items-center">{viewModeControl}</div>
+        )}
       </div>
       <div
         className={classNames(
           "min-h-0",
-          aiAnalysis == null && "py-2 overflow-auto",
+          "py-2 overflow-auto",
           (error != null || isLoading || (hasSummary && !renderMarkdown)) && "text-xs",
         )}
       >
         {error != null ? (
           <span className="text-danger">{error}</span>
-        ) : aiAnalysis != null ? (
-          <AiResponseAnalysisView
-            analysis={aiAnalysis}
-            compact
-            renderMarkdown={renderMarkdown}
-            showReasoning={showReasoning}
-          />
         ) : isLoading ? (
           <span className="italic text-text-subtlest">{t("sse.loading")}</span>
         ) : hasSummary || (hasReasoning && showReasoning) ? (

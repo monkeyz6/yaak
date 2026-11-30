@@ -1,6 +1,6 @@
 import type { HttpResponse } from "@yaakapp-internal/models";
 import { analyzeAiResponse, type AiResponseAnalysis } from "@yaakapp-internal/sse";
-import { useMemo } from "react";
+import { useDeferredValue, useMemo } from "react";
 import { useHttpRequestBody } from "./useHttpRequestBody";
 
 export function useAiResponseAnalysis({
@@ -12,19 +12,21 @@ export function useAiResponseAnalysis({
   responseText: string | null | undefined;
   eventStream: boolean;
 }): AiResponseAnalysis | null {
+  // Parsing large streams is synchronous; defer it so streaming updates never block input
+  const deferredText = useDeferredValue(responseText);
   const preliminary = useMemo(
-    () => analyzeResponseText(responseText, null, eventStream),
-    [eventStream, responseText],
+    () => analyzeResponseText(deferredText, null, eventStream),
+    [eventStream, deferredText],
   );
   const requestBody = useHttpRequestBody(preliminary == null ? null : response);
 
   return useMemo(() => {
     if (preliminary == null) return null;
     return (
-      analyzeResponseText(responseText, requestBody.data?.bodyText ?? null, eventStream) ??
+      analyzeResponseText(deferredText, requestBody.data?.bodyText ?? null, eventStream) ??
       preliminary
     );
-  }, [eventStream, preliminary, requestBody.data?.bodyText, responseText]);
+  }, [eventStream, preliminary, requestBody.data?.bodyText, deferredText]);
 }
 
 function analyzeResponseText(

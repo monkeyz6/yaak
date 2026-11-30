@@ -23,7 +23,11 @@ import { IconButton } from "../core/IconButton";
 import { setActiveTab } from "../core/Tabs/Tabs";
 import { EmptyStateText } from "../EmptyStateText";
 import { HTTP_REQUEST_TABS_STORAGE_KEY, TAB_POST_RESPONSE } from "../HttpRequestPane";
-import { AiResponseAnalysisView } from "./AiResponseAnalysisView";
+import {
+  AiResponseAnalysisView,
+  AiResponseTextView,
+  AiResponseTitle,
+} from "./AiResponseAnalysisView";
 import { TextViewer } from "./TextViewer";
 import { WebPageViewer } from "./WebPageViewer";
 
@@ -83,7 +87,7 @@ function HttpTextViewer({ response, text, language, pretty, className }: HttpTex
   const saveResponse = useSaveResponse(response);
   const copyResponse = useCopyHttpResponse(response);
   const aiAnalysis = useAiResponseAnalysis({ response, responseText: text, eventStream: false });
-  const aiViewModeSetting = useKeyValue<"conversation" | "json">({
+  const aiViewModeSetting = useKeyValue<"conversation" | "text" | "json">({
     namespace: "no_sync",
     key: ["ai_response_view_mode", response.requestId],
     fallback: "conversation",
@@ -183,32 +187,34 @@ function HttpTextViewer({ response, text, language, pretty, className }: HttpTex
 
   if (pretty && aiAnalysis != null) {
     const aiViewMode = aiViewModeSetting.value ?? "conversation";
+    const viewModeControl = (
+      <SegmentedControl
+        name={`ai-response-view-${response.id}`}
+        label={t("aiResponse.view")}
+        hideLabel
+        size="xs"
+        value={aiViewMode}
+        options={[
+          { value: "conversation", label: t("aiResponse.visual") },
+          { value: "text", label: t("aiResponse.text") },
+          { value: "json", label: t("aiResponse.rawJson") },
+        ]}
+        onChange={(value) => aiViewModeSetting.set(value)}
+      />
+    );
+    if (aiViewMode === "conversation") {
+      return <AiResponseAnalysisView analysis={aiAnalysis} toolbar={viewModeControl} />;
+    }
+    if (aiViewMode === "text") {
+      return <AiResponseTextView analysis={aiAnalysis} toolbar={viewModeControl} />;
+    }
     return (
       <div className="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)]">
-        <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-2 py-1.5">
-          <div className="min-w-0 truncate text-xs text-text-subtle">
-            {t("aiResponse.detected")}
-          </div>
-          <div className="w-fit shrink-0">
-            <SegmentedControl
-              name={`ai-response-view-${response.id}`}
-              label={t("aiResponse.view")}
-              hideLabel
-              size="xs"
-              value={aiViewMode}
-              options={[
-                { value: "conversation", label: t("aiResponse.conversation") },
-                { value: "json", label: t("aiResponse.rawJson") },
-              ]}
-              onChange={(value) => aiViewModeSetting.set(value)}
-            />
-          </div>
+        <div className="flex min-h-6 min-w-0 items-center gap-2 border-b border-border-subtle px-4 py-2.5">
+          <AiResponseTitle analysis={aiAnalysis} />
+          <div className="ml-auto shrink-0">{viewModeControl}</div>
         </div>
-        {aiViewMode === "conversation" ? (
-          <AiResponseAnalysisView analysis={aiAnalysis} renderMarkdown showReasoning />
-        ) : (
-          <div className="min-h-0">{textViewer}</div>
-        )}
+        <div className="min-h-0">{textViewer}</div>
       </div>
     );
   }
