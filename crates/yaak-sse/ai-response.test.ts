@@ -558,3 +558,168 @@ describe("analyzeAiResponse", () => {
     ).toBeNull();
   });
 });
+
+describe("bare-data SSE payloads (data: on its own line, pretty-printed JSON)", () => {
+  function prettySse(chunks: Array<Record<string, unknown>>, eventType?: string): string {
+    return chunks
+      .map(
+        (chunk) =>
+          `${eventType ? `event: ${eventType}\n` : ""}data:\n${JSON.stringify(chunk, null, 2)}\n\n`,
+      )
+      .join("");
+  }
+
+  it("detects and parses OpenAI Chat chunks with aggregated usage", () => {
+    const text = prettySse([
+      {
+        model: "qwen3.8-flash",
+        id: "chatcmpl-1",
+        created: 1791534755,
+        object: "chat.completion.chunk",
+        usage: null,
+        choices: [{ index: 0, delta: { content: "", role: "assistant" }, finish_reason: null }],
+      },
+      {
+        choices: [],
+        object: "chat.completion.chunk",
+        usage: {
+          completion_tokens: 80,
+          completion_tokens_details: { reasoning_tokens: 49 },
+          prompt_tokens: 71,
+          prompt_tokens_details: { cached_tokens: 0 },
+          total_tokens: 151,
+        },
+      },
+    ]);
+    const analysis = analyzeAiResponse({ responseText: `${text}data: [DONE]\n` });
+    expect(analysis?.format).toBe("openai_chat");
+    expect(analysis?.streaming).toBe(true);
+    expect(analysis?.usage.inputTokens).toBe(71);
+    expect(analysis?.usage.outputTokens).toBe(80);
+    expect(analysis?.usage.totalTokens).toBe(151);
+    expect(analysis?.usage.reasoningTokens).toBe(49);
+  });
+
+  it("detects Anthropic streams with event: lines and bare data", () => {
+    const text = [
+      prettySse(
+        [
+          {
+            type: "message_start",
+            message: {
+              id: "gen-1",
+              type: "message",
+              role: "assistant",
+              content: [],
+              model: "glm-5.2",
+              usage: { input_tokens: 41, output_tokens: 1 },
+            },
+          },
+        ],
+        "message_start",
+      ),
+      prettySse(
+        [
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "hi" },
+          },
+        ],
+        "content_block_delta",
+      ),
+      prettySse(
+        [
+          {
+            type: "message_delta",
+            delta: { stop_reason: "end_turn" },
+            usage: {
+              output_tokens: 322,
+              cache_read_input_tokens: 768,
+              cache_creation_input_tokens: 512,
+            },
+          },
+        ],
+        "message_delta",
+      ),
+    ].join("");
+    const analysis = analyzeAiResponse({ responseText: text });
+    expect(analysis?.format).toBe("anthropic");
+    expect(analysis?.usage.outputTokens).toBe(322);
+    expect(analysis?.usage.cacheReadTokens).toBe(768);
+    expect(analysis?.usage.cacheWriteTokens).toBe(512);
+    expect(analysis?.responseMessages[0]?.parts[0]?.text).toBe("hi");
+  });
+
+  it("detects Gemini stream chunks and ignores usage metadata without counts", () => {
+    const text = prettySse([
+      {
+        candidates: [{ content: { role: "model", parts: [{ text: "hello" }] } }],
+        usageMetadata: { trafficType: "ON_DEMAND" },
+        modelVersion: "gemini-4-argon",
+      },
+    ]);
+    const analysis = analyzeAiResponse({ responseText: text });
+    expect(analysis?.format).toBe("gemini");
+    expect(analysis?.usage.totalTokens ?? null).toBeNull();
+    expect(analysis?.responseMessages[0]?.parts[0]?.text).toBe("hello");
+  });
+
+  it("detects OpenAI Responses streams with response.completed usage", () => {
+    const text = [
+      prettySse(
+        [
+          {
+            type: "response.created",
+            sequence_number: 0,
+            response: { id: "resp_1", object: "response", status: "in_progress", usage: null },
+          },
+        ],
+        "response.created",
+      ),
+      prettySse(
+        [
+          {
+            type: "response.output_text.delta",
+            delta: "ok",
+            sequence_number: 5,
+          },
+        ],
+        "response.output_text.delta",
+      ),
+      prettySse(
+        [
+          {
+            type: "response.completed",
+            sequence_number: 9,
+            response: {
+              id: "resp_1",
+              object: "response",
+              status: "completed",
+              usage: {
+                input_tokens: 34,
+                output_tokens: 234,
+                total_tokens: 268,
+                input_tokens_details: { cached_tokens: 12 },
+              },
+              output: [
+                {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: "ok" }],
+                },
+              ],
+            },
+          },
+        ],
+        "response.completed",
+      ),
+    ].join("");
+    const analysis = analyzeAiResponse({ responseText: text });
+    expect(analysis?.format).toBe("openai_responses");
+    expect(analysis?.usage.inputTokens).toBe(34);
+    expect(analysis?.usage.outputTokens).toBe(234);
+    expect(analysis?.usage.cacheReadTokens).toBe(12);
+    expect(analysis?.responseMessages[0]?.parts[0]?.text).toBe("ok");
+  });
+});

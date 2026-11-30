@@ -189,7 +189,14 @@ export function parsedPayloadsFromSseText(text: string): ParsedSsePayload[] {
         continue;
       }
       const dataMatch = /^data:(?: ?)(.*)$/.exec(line);
-      if (dataMatch) data.push(dataMatch[1] ?? "");
+      if (dataMatch) {
+        data.push(dataMatch[1] ?? "");
+        continue;
+      }
+      // Some servers pretty-print the payload on the lines after a bare `data:` line
+      if (data.length > 0 && looksLikeJsonContinuation(line)) {
+        data.push(line);
+      }
     }
     if (data.length > 0) {
       const payload = data.join("\n").trim();
@@ -200,6 +207,20 @@ export function parsedPayloadsFromSseText(text: string): ParsedSsePayload[] {
     if (isParsableJson(raw)) events.push({ data: raw, eventType: "" });
   }
   return events;
+}
+
+function looksLikeJsonContinuation(line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed === "") return false;
+  if (STANDARD_SSE_FIELD.test(trimmed) || /^data:/i.test(trimmed)) return false;
+  return (
+    trimmed.startsWith("{") ||
+    trimmed.startsWith("}") ||
+    trimmed.startsWith("[") ||
+    trimmed.startsWith("]") ||
+    trimmed.startsWith('"') ||
+    /^[:,}]/.test(trimmed)
+  );
 }
 
 const OPENAI_RESPONSES_TEXT_DELTA = "response.output_text.delta";

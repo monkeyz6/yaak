@@ -90,7 +90,7 @@ function HttpTextViewer({ response, text, language, pretty, className }: HttpTex
   const aiViewModeSetting = useKeyValue<"conversation" | "text" | "json">({
     namespace: "no_sync",
     key: ["ai_response_view_mode", response.requestId],
-    fallback: "conversation",
+    fallback: "json",
   });
   const actionsDisabled = response.state !== "closed" && response.status >= 100;
 
@@ -195,9 +195,9 @@ function HttpTextViewer({ response, text, language, pretty, className }: HttpTex
         size="xs"
         value={aiViewMode}
         options={[
-          { value: "conversation", label: t("aiResponse.visual") },
-          { value: "text", label: t("aiResponse.text") },
           { value: "json", label: t("aiResponse.rawJson") },
+          { value: "text", label: t("aiResponse.text") },
+          { value: "conversation", label: t("aiResponse.visual") },
         ]}
         onChange={(value) => aiViewModeSetting.set(value)}
       />
