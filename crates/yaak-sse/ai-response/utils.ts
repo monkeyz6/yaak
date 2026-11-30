@@ -145,7 +145,8 @@ export function uniqueSorted(values: Array<string | undefined>): string[] {
 }
 
 export function mediaDetail(kind: string, mimeType?: string, extra?: string): string {
-  return [kind, mimeType, extra]
+  void mimeType;
+  return [kind, extra]
     .filter((value): value is string => value != null && value !== "")
     .join(" · ");
 }

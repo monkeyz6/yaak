@@ -421,16 +421,17 @@ function appendOpenAiChatContentParts(
       else if (text) parts.push({ type: "text", text });
     } else if (type === "image_url" || type === "input_image") {
       const imageUrl = stringAt(partValue, "image_url.url") ?? stringAt(partValue, "image_url");
+      const isDataUrl = imageUrl?.startsWith("data:") === true;
       parts.push({
         type: "image",
-        mimeType: imageUrl?.startsWith("data:")
-          ? imageUrl.slice(5, imageUrl.indexOf(";"))
+        mimeType: isDataUrl ? imageUrl?.slice(5, imageUrl.indexOf(";")) : undefined,
+        href:
+          isDataUrl || imageUrl?.startsWith("https://") === true || imageUrl?.startsWith("http://")
+            ? imageUrl
+            : undefined,
+        detail: isDataUrl
+          ? byteLengthLabel(base64ByteLength(imageUrl?.split(",")[1] ?? ""))
           : undefined,
-        detail: mediaDetail(
-          "Image",
-          undefined,
-          imageUrl?.startsWith("data:") ? "embedded data" : imageUrl,
-        ),
       });
     } else if (type === "input_audio") {
       const data = stringAt(partValue, "input_audio.data");

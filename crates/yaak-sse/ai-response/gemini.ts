@@ -167,7 +167,11 @@ function geminiPartsFromParts(partValues: unknown[] | undefined): AiConversation
   }
   return parts.filter(
     (part) =>
-      part.text != null || part.name != null || part.detail != null || part.mimeType != null,
+      part.text != null ||
+      part.name != null ||
+      part.detail != null ||
+      part.mimeType != null ||
+      part.href != null,
   );
 }
 
@@ -189,11 +193,18 @@ function geminiPartFromPart(part: Record<string, unknown>): AiConversationPart {
     return {
       type,
       mimeType,
-      detail: mediaDetail(
-        "Inline data",
-        mimeType,
-        byteLengthLabel(data ? base64ByteLength(data) : undefined),
-      ),
+      href:
+        type === "image" && data != null
+          ? `data:${mimeType ?? "image/png"};base64,${data}`
+          : undefined,
+      detail:
+        type === "image"
+          ? byteLengthLabel(data ? base64ByteLength(data) : undefined)
+          : mediaDetail(
+              "Inline data",
+              mimeType,
+              byteLengthLabel(data ? base64ByteLength(data) : undefined),
+            ),
     };
   }
 
@@ -207,8 +218,12 @@ function geminiPartFromPart(part: Record<string, unknown>): AiConversationPart {
           ? "audio"
           : "file",
       mimeType,
+      href:
+        mimeType?.startsWith("image/") === true
+          ? (stringAt(fileData, "fileUri") ?? stringAt(fileData, "file_uri"))
+          : undefined,
       name: stringAt(fileData, "fileUri") ?? stringAt(fileData, "file_uri"),
-      detail: mediaDetail("File", mimeType),
+      detail: mimeType?.startsWith("image/") === true ? undefined : mediaDetail("File", mimeType),
     };
   }
 

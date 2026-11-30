@@ -647,7 +647,8 @@ function sameMessage(a: AiConversationMessage, b: AiConversationMessage): boolea
       part.name === other.name &&
       part.detail === other.detail &&
       part.mimeType === other.mimeType &&
-      part.language === other.language
+      part.language === other.language &&
+      part.href === other.href
     );
   });
 }

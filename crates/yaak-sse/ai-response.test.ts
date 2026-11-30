@@ -879,3 +879,24 @@ describe("image generation responses", () => {
     expect(analysis?.responseMessages[0]?.parts[0]?.href).toBe("https://cdn.example.com/edit.jpeg");
   });
 });
+
+describe("gemini inline images", () => {
+  it("renders inlineData images as previewable hrefs", () => {
+    const response = {
+      candidates: [
+        {
+          content: {
+            role: "model",
+            parts: [{ inlineData: { mimeType: "image/png", data: "QUJD" } }, { text: "done" }],
+          },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 21, candidatesTokenCount: 1565, totalTokenCount: 1586 },
+    };
+    const analysis = analyzeAiResponse({ responseText: JSON.stringify(response) });
+    const imagePart = analysis?.responseMessages[0]?.parts.find((part) => part.type === "image");
+    expect(imagePart?.href).toBe("data:image/png;base64,QUJD");
+    expect(imagePart?.mimeType).toBe("image/png");
+  });
+});

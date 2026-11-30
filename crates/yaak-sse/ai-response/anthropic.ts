@@ -3,6 +3,8 @@ import type { AiConversationMessage, AiConversationPart, AiProviderParseResult }
 import { emptyUsage, extractUsageForFormat, finalizeUsage, mergeUsage } from "./usage";
 import {
   arrayAt,
+  base64ByteLength,
+  byteLengthLabel,
   isRecord,
   makeMessage,
   mediaDetail,
@@ -229,15 +231,22 @@ function anthropicPartsFromBlock(block: Record<string, unknown>): AiConversation
     ];
   }
   if (type === "image") {
+    const mediaType = stringAt(block, "source.media_type");
+    const data = stringAt(block, "source.data");
+    const url = stringAt(block, "source.url");
+    const sourceType = stringAt(block, "source.type");
     return [
       {
         type: "image",
-        mimeType: stringAt(block, "source.media_type"),
-        detail: mediaDetail(
-          "Image",
-          stringAt(block, "source.media_type"),
-          stringAt(block, "source.type"),
-        ),
+        mimeType: mediaType,
+        href:
+          sourceType === "base64" && data != null
+            ? `data:${mediaType ?? "image/png"};base64,${data}`
+            : url,
+        detail:
+          sourceType === "base64" && data != null
+            ? byteLengthLabel(base64ByteLength(data))
+            : sourceType,
       },
     ];
   }
