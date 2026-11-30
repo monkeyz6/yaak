@@ -5,6 +5,7 @@ import type {
   AiCostAmount,
   AiResponseAnalysis,
   AiResponseFormat,
+  AiUsageIssue,
   AiUsageSummary,
 } from "@yaakapp-internal/sse";
 import { Icon, type IconProps } from "@yaakapp-internal/ui";
@@ -12,6 +13,7 @@ import classNames from "classnames";
 import type { ReactNode } from "react";
 import { memo, useMemo, useState } from "react";
 import { CopyIconButton } from "../CopyIconButton";
+import { Tooltip } from "../core/Tooltip";
 import { EmptyStateText } from "../EmptyStateText";
 import { Markdown } from "../Markdown";
 
@@ -55,7 +57,7 @@ export function AiResponseAnalysisView({
           <AiResponseTitle analysis={analysis} />
           {toolbar && <div className="ml-auto flex shrink-0 items-center gap-1">{toolbar}</div>}
         </div>
-        <UsageStrip usage={analysis.usage} />
+        <UsageStrip usage={analysis.usage} issues={analysis.usageIssues} />
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -188,10 +190,84 @@ export function AiResponseTitle({ analysis }: { analysis: AiResponseAnalysis }) 
   );
 }
 
-function UsageStrip({ usage }: { usage: AiUsageSummary }) {
+const USAGE_ISSUE_MESSAGE_KEYS: Record<string, string> = {
+  negative_tokens: "aiResponse.issueNegativeTokens",
+  reasoning_exceeds_output: "aiResponse.issueReasoningExceedsOutput",
+  total_mismatch: "aiResponse.issueTotalMismatch",
+  cache_exceeds_input: "aiResponse.issueCacheExceedsInput",
+  missing_usage: "aiResponse.issueMissingUsage",
+  missing_key_field: "aiResponse.issueMissingKeyField",
+  invalid_field_type: "aiResponse.issueInvalidFieldType",
+  zero_output_with_content: "aiResponse.issueZeroOutputWithContent",
+  stream_usage_conflict: "aiResponse.issueStreamUsageConflict",
+};
+
+function useUsageIssueText() {
+  const { t } = useTranslation();
+  return (issue: AiUsageIssue): string => {
+    const values: Record<string, string | number> = { ...issue.values };
+    if (issue.ruleId === "missing_key_field") {
+      values.field =
+        issue.field === "input"
+          ? t("aiResponse.issueFieldInput")
+          : issue.field === "output"
+            ? t("aiResponse.issueFieldOutput")
+            : t("aiResponse.issueFieldTotal");
+    }
+    const key = USAGE_ISSUE_MESSAGE_KEYS[issue.ruleId];
+    if (key == null) return issue.ruleId;
+    return t(key as never, values) as string;
+  };
+}
+
+function issuesByField(issues: AiUsageIssue[]): Map<string, AiUsageIssue[]> {
+  const map = new Map<string, AiUsageIssue[]>();
+  for (const issue of issues) {
+    const list = map.get(issue.field) ?? [];
+    list.push(issue);
+    map.set(issue.field, list);
+  }
+  return map;
+}
+
+function severityOf(issues: AiUsageIssue[] | undefined): "error" | "warning" | null {
+  if (issues == null || issues.length === 0) return null;
+  return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
+}
+
+function UsageIssueTooltip({ issues, children }: { issues: AiUsageIssue[]; children: ReactNode }) {
+  const issueText = useUsageIssueText();
+  return (
+    <Tooltip
+      contentClassName="bg-surface-highlight/85 backdrop-blur-md shadow-lg rounded-lg border-border-subtle"
+      content={
+        <div className="flex flex-col gap-1.5 text-[12px] leading-snug">
+          {issues.map((issue, index) => (
+            <div key={`${issue.ruleId}.${index}`} className="flex items-start gap-1.5">
+              <span
+                className={classNames(
+                  "mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full",
+                  issue.severity === "error" ? "bg-danger" : "bg-warning",
+                )}
+              />
+              <span className="text-text">{issueText(issue)}</span>
+            </div>
+          ))}
+        </div>
+      }
+    >
+      {children}
+    </Tooltip>
+  );
+}
+
+function UsageStrip({ usage, issues }: { usage: AiUsageSummary; issues: AiUsageIssue[] }) {
   const { t, i18n } = useTranslation();
   const [showDetails, setShowDetails] = useState(false);
   const locale = i18n.language;
+  const issueText = useUsageIssueText();
+  const grouped = issuesByField(issues);
+  const stripIssues = grouped.get("usage");
   const extraMetrics = usage.metrics.filter((metric) => !CORE_USAGE_METRIC_KEYS.has(metric.key));
   const hasDetails = usage.serviceTier != null || extraMetrics.length > 0;
   const stats = [
@@ -199,30 +275,65 @@ function UsageStrip({ usage }: { usage: AiUsageSummary }) {
     { key: "output", label: t("aiResponse.outputTokens"), value: usage.outputTokens },
     { key: "cacheWrite", label: t("aiResponse.cacheWriteTokens"), value: usage.cacheWriteTokens },
     { key: "cacheRead", label: t("aiResponse.cacheReadTokens"), value: usage.cacheReadTokens },
-    ...(usage.reasoningTokens != null
+    ...(usage.reasoningTokens != null || grouped.has("reasoning")
       ? [{ key: "reasoning", label: t("aiResponse.reasoningTokens"), value: usage.reasoningTokens }]
       : []),
   ];
+  const totalIssues = grouped.get("total");
+  const totalSeverity = severityOf(totalIssues);
 
   return (
     <div className="mt-2">
       <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
-        <div
-          className="min-w-0"
-          title={usage.totalTokensEstimated ? t("aiResponse.computedTotal") : undefined}
-        >
-          <StatLabel>{t("aiResponse.totalTokens")}</StatLabel>
-          <div className="text-lg font-semibold leading-tight tabular-nums text-text">
-            {usage.totalTokens == null
-              ? "—"
-              : `${usage.totalTokensEstimated ? "≈ " : ""}${formatNumber(usage.totalTokens, locale)}`}
-          </div>
+        <div className="flex items-end gap-1.5">
+          {stripIssues != null && stripIssues.length > 0 && (
+            <UsageIssueTooltip issues={stripIssues}>
+              <span
+                aria-label={stripIssues.map(issueText).join("；")}
+                className="mb-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warning"
+              />
+            </UsageIssueTooltip>
+          )}
+          {totalIssues != null && totalIssues.length > 0 ? (
+            <UsageIssueTooltip issues={totalIssues}>
+              <div className="min-w-0">
+                <StatLabel>{t("aiResponse.totalTokens")}</StatLabel>
+                <div
+                  className={classNames(
+                    "text-lg font-semibold leading-tight tabular-nums",
+                    totalSeverity === "error"
+                      ? "text-danger"
+                      : totalSeverity === "warning"
+                        ? "text-warning"
+                        : "text-text",
+                  )}
+                >
+                  {usage.totalTokens == null
+                    ? "—"
+                    : `${usage.totalTokensEstimated ? "≈ " : ""}${formatNumber(usage.totalTokens, locale)}`}
+                </div>
+              </div>
+            </UsageIssueTooltip>
+          ) : (
+            <div
+              className="min-w-0"
+              title={usage.totalTokensEstimated ? t("aiResponse.computedTotal") : undefined}
+            >
+              <StatLabel>{t("aiResponse.totalTokens")}</StatLabel>
+              <div className="text-lg font-semibold leading-tight tabular-nums text-text">
+                {usage.totalTokens == null
+                  ? "—"
+                  : `${usage.totalTokensEstimated ? "≈ " : ""}${formatNumber(usage.totalTokens, locale)}`}
+              </div>
+            </div>
+          )}
         </div>
         {stats.map((stat) => (
           <Stat
             key={stat.key}
             label={stat.label}
             value={stat.value == null ? null : formatNumber(stat.value, locale)}
+            issues={grouped.get(stat.key)}
           />
         ))}
         {usage.costAmounts.map((cost) => (
@@ -274,29 +385,40 @@ function Stat({
   value,
   title,
   tone,
+  issues,
 }: {
   label: string;
   value: string | null;
   title?: string;
   tone?: "success";
+  issues?: AiUsageIssue[];
 }) {
-  return (
-    <div className="min-w-0" title={title}>
+  const severity = severityOf(issues);
+  const body = (
+    <div className="min-w-0" title={severity == null ? title : undefined}>
       <StatLabel>{label}</StatLabel>
       <div
         className={classNames(
           "text-[13px] leading-5 tabular-nums",
-          value == null
-            ? "text-text-subtlest"
-            : tone === "success"
-              ? "font-medium text-success"
-              : "text-text",
+          severity === "error"
+            ? "font-medium text-danger"
+            : severity === "warning"
+              ? "font-medium text-warning"
+              : value == null
+                ? "text-text-subtlest"
+                : tone === "success"
+                  ? "font-medium text-success"
+                  : "text-text",
         )}
       >
         {value ?? "—"}
       </div>
     </div>
   );
+  if (issues != null && issues.length > 0) {
+    return <UsageIssueTooltip issues={issues}>{body}</UsageIssueTooltip>;
+  }
+  return body;
 }
 
 function DetailItem({ label, value, title }: { label: string; value: string; title?: string }) {

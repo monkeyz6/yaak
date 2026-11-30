@@ -38,6 +38,27 @@ export interface AiConversationMessage {
   itemType?: string;
 }
 
+export type AiUsageIssueSeverity = "error" | "warning";
+
+export type AiUsageIssueField =
+  | "input"
+  | "output"
+  | "total"
+  | "cacheWrite"
+  | "cacheRead"
+  | "reasoning"
+  | "usage";
+
+export interface AiUsageIssue {
+  /** Stable rule id, e.g. "reasoning_exceeds_output" — the UI localizes from this */
+  ruleId: string;
+  severity: AiUsageIssueSeverity;
+  /** Which usage pill the issue belongs to ("usage" = the strip as a whole) */
+  field: AiUsageIssueField;
+  /** Numbers/strings referenced by the rule message (actual values, expectations, keys) */
+  values?: Record<string, number | string>;
+}
+
 export interface AiUsageMetric {
   key: string;
   label: string;
@@ -90,4 +111,5 @@ export interface AiResponseAnalysis {
   requestMessages: AiConversationMessage[];
   responseMessages: AiConversationMessage[];
   usage: AiUsageSummary;
+  usageIssues: AiUsageIssue[];
 }

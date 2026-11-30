@@ -24,6 +24,7 @@ import type {
   AiResponseFormat,
 } from "./types";
 import { finalizeUsage } from "./usage";
+import { validateUsage } from "./validation";
 import { arrayAt, isRecord, parseJsonRecord, stringAt } from "./utils";
 
 export * from "./types";
@@ -54,6 +55,15 @@ export function analyzeAiResponse({
   const requestObject = requestText ? parseJsonRecord(requestText) : null;
   const requestMessages = requestObject ? parseRequestMessages(requestObject, format) : [];
 
+  const rawUsages = collectRawUsages(responseObject, events);
+  const usageIssues = validateUsage({
+    format,
+    streaming,
+    rawUsages,
+    usage: parsed.usage,
+    hasContent: parsed.messages.some((message) => message.parts.length > 0),
+  });
+
   return {
     format,
     streaming,
@@ -66,7 +76,46 @@ export function analyzeAiResponse({
     requestMessages,
     responseMessages: parsed.messages,
     usage: parsed.usage,
+    usageIssues,
   };
+}
+
+/**
+ * Collect the raw `usage`/`usageMetadata` objects the validation rules inspect. Only events
+ * whose payload mentions usage at all are JSON-parsed, so large streams cost almost nothing.
+ */
+function collectRawUsages(
+  object: Record<string, unknown> | null,
+  events: ParsedSsePayload[],
+): Record<string, unknown>[] {
+  const usages: Record<string, unknown>[] = [];
+  const push = (record: Record<string, unknown> | null) => {
+    if (record == null) return;
+    const usage = record.usage ?? record.usageMetadata ?? record.usage_metadata;
+    if (isRecord(usage)) {
+      usages.push(usage);
+      return;
+    }
+    // OpenAI Responses streams nest the object: { type: "response.completed", response: { usage } }
+    const nested = record.response;
+    if (isRecord(nested)) {
+      const nestedUsage = nested.usage ?? nested.usageMetadata ?? nested.usage_metadata;
+      if (isRecord(nestedUsage)) usages.push(nestedUsage);
+    }
+    // Anthropic streams: usage lives on message_start.message.usage and message_delta.usage
+    const message = record.message;
+    if (isRecord(message) && isRecord(message.usage)) usages.push(message.usage);
+  };
+
+  if (object != null) {
+    push(object);
+    return usages;
+  }
+  for (const event of events) {
+    if (!/usage/i.test(event.data)) continue;
+    push(parseJsonRecord(event.data));
+  }
+  return usages;
 }
 
 function parseResponseByFormat(

@@ -966,6 +966,22 @@ export const en = {
     data: "Data",
     generationSettings: "Settings",
     revisedPrompt: "Revised prompt",
+    issueNegativeTokens: "{{key}} is negative ({{value}}): token counts cannot be negative",
+    issueReasoningExceedsOutput:
+      "Reasoning tokens ({{reasoning}}) exceed output tokens ({{output}}): reasoning is part of the output and cannot be larger",
+    issueTotalMismatch:
+      "Total tokens ({{total}}) do not match the sum of the itemized counts ({{expected}})",
+    issueCacheExceedsInput:
+      "Cached tokens ({{cache}}) exceed input tokens ({{input}}): the cache is a subset of the input and cannot be larger",
+    issueMissingUsage: "The response contains no usage data at all",
+    issueMissingKeyField: "Usage data is missing {{field}}",
+    issueInvalidFieldType: "{{key}} has an invalid type ({{type}}): a number is expected",
+    issueZeroOutputWithContent: "Output tokens are 0, but the response contains visible content",
+    issueStreamUsageConflict:
+      "Conflicting {{key}} across stream chunks: {{earlier}} first, then {{later}} — counts cannot decrease",
+    issueFieldInput: "input tokens",
+    issueFieldOutput: "output tokens",
+    issueFieldTotal: "total tokens",
     roleUser: "User",
     roleSystem: "System",
     roleAssistant: "Assistant",
@@ -2372,6 +2388,21 @@ export const zhCN = {
     data: "数据",
     generationSettings: "参数设置",
     revisedPrompt: "修正后的提示词",
+    issueNegativeTokens: "{{key}} 为负数（{{value}}）：Token 计数不应为负",
+    issueReasoningExceedsOutput:
+      "思考 Token（{{reasoning}}）大于输出 Token（{{output}}）：思考属于输出的一部分，不应比输出更大",
+    issueTotalMismatch: "总 Token（{{total}}）与各分项之和（{{expected}}）不一致",
+    issueCacheExceedsInput:
+      "缓存 Token（{{cache}}）大于输入 Token（{{input}}）：缓存是输入的子集，不应比输入更大",
+    issueMissingUsage: "响应中没有 usage 用量数据",
+    issueMissingKeyField: "用量数据缺少{{field}}",
+    issueInvalidFieldType: "{{key}} 的类型异常（{{type}}）：应为数字",
+    issueZeroOutputWithContent: "输出 Token 为 0，但响应包含实际内容",
+    issueStreamUsageConflict:
+      "流式响应中 {{key}} 前后冲突：先为 {{earlier}}，后为 {{later}}，计数不应减少",
+    issueFieldInput: "输入 Token",
+    issueFieldOutput: "输出 Token",
+    issueFieldTotal: "总 Token",
     roleUser: "用户",
     roleSystem: "系统",
     roleAssistant: "助手",

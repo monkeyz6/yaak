@@ -10,6 +10,8 @@ export interface TooltipProps {
   tabIndex?: number;
   size?: "md" | "lg";
   className?: string;
+  /** Extra classes for the floating content box (e.g. frosted-glass variants) */
+  contentClassName?: string;
 }
 
 const hiddenStyles: CSSProperties = {
@@ -27,7 +29,14 @@ interface TooltipOpenState {
   position: TooltipPosition;
 }
 
-export function Tooltip({ children, className, content, tabIndex, size = "md" }: TooltipProps) {
+export function Tooltip({
+  children,
+  className,
+  content,
+  tabIndex,
+  size = "md",
+  contentClassName,
+}: TooltipProps) {
   const [openState, setOpenState] = useState<TooltipOpenState | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
@@ -93,13 +102,14 @@ export function Tooltip({ children, className, content, tabIndex, size = "md" }:
           aria-hidden={openState == null}
           onMouseEnter={handleOpenImmediate}
           onMouseLeave={handleClose}
-          className="p-2 fixed z-50 text-sm transition-opacity grid grid-rows-[minmax(0,1fr)]"
+          className="p-2 fixed z-50 text-sm transition-opacity duration-150 ease-out grid grid-rows-[minmax(0,1fr)]"
         >
           <div
             className={classNames(
               "bg-surface-highlight rounded-md px-3 py-2 z-50 border border-border overflow-auto",
               size === "md" && "max-w-sm",
               size === "lg" && "max-w-md",
+              contentClassName,
             )}
           >
             {content}

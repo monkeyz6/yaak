@@ -22,6 +22,10 @@ vi.mock("../CopyIconButton", () => ({
   CopyIconButton: () => <button type="button" />,
 }));
 
+vi.mock("../core/Tooltip", () => ({
+  Tooltip: ({ children }: { children?: ReactNode }) => <>{children}</>,
+}));
+
 const analysis: AiResponseAnalysis = {
   format: "anthropic",
   streaming: true,
@@ -56,6 +60,7 @@ const analysis: AiResponseAnalysis = {
     metrics: [],
     costAmounts: [],
   },
+  usageIssues: [],
 };
 
 describe("AiResponseAnalysisView", () => {
@@ -120,4 +125,26 @@ describe("AiResponseAnalysisView", () => {
     expect(visibleText).not.toContain("function_call");
     expect(markup).toContain('title="completed · stop"');
   });
+});
+
+test("usage issues color the affected numbers", () => {
+  const withIssues: AiResponseAnalysis = {
+    ...analysis,
+    usageIssues: [
+      {
+        ruleId: "reasoning_exceeds_output",
+        severity: "error",
+        field: "reasoning",
+        values: { reasoning: 143, output: 120 },
+      },
+      {
+        ruleId: "cache_exceeds_input",
+        severity: "warning",
+        field: "cacheRead",
+        values: { cache: 500, input: 100 },
+      },
+    ],
+  };
+  const markup = renderToStaticMarkup(<AiResponseAnalysisView analysis={withIssues} />);
+  expect(markup).toContain("text-danger");
 });
