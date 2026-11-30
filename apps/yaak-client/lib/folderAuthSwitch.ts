@@ -4,6 +4,8 @@ import { parseTemplate } from "@yaakapp-internal/templates";
 const AUTH_SECRET_FIELD: Record<string, string> = {
   bearer: "token",
   apikey: "value",
+  "gemini-apikey": "value",
+  "anthropic-apikey": "value",
   basic: "password",
   digest: "password",
   windows: "password",

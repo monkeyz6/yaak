@@ -246,10 +246,12 @@ const HANDLERS: Partial<Record<AppCmd, Handler>> = {
  */
 const HTTP_AUTHENTICATION_SUMMARIES = [
   { name: "apikey", label: "API Key", shortLabel: "API Key" },
+  { name: "anthropic-apikey", label: "Anthropic API Key", shortLabel: "Anthropic" },
   { name: "aws", label: "AWS SigV4", shortLabel: "AWS" },
   { name: "basic", label: "Basic Auth", shortLabel: "Basic" },
   { name: "bearer", label: "Bearer Token", shortLabel: "Bearer" },
   { name: "digest", label: "Digest Auth", shortLabel: "Digest" },
+  { name: "gemini-apikey", label: "Gemini API Key", shortLabel: "Gemini" },
   { name: "jwt", label: "JWT Bearer", shortLabel: "JWT" },
   { name: "ntlm", label: "NTLM", shortLabel: "NTLM" },
   { name: "oauth1", label: "OAuth 1.0", shortLabel: "OAuth 1" },

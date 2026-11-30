@@ -137,6 +137,17 @@ describe("getFolderAuthSwitchSource", () => {
     ).toEqual({ field: "token", variableName: "seedance", encryptedTemplate: null });
   });
 
+  test("supports the Gemini and Anthropic API key types", () => {
+    for (const authenticationType of ["gemini-apikey", "anthropic-apikey"]) {
+      expect(
+        getFolderAuthSwitchSource({
+          authenticationType,
+          authentication: { value: "${[ nf ]}" },
+        }),
+      ).toEqual({ field: "value", variableName: "nf", encryptedTemplate: null });
+    }
+  });
+
   test("gives the ciphertext for an encrypted value", () => {
     expect(
       getFolderAuthSwitchSource({
