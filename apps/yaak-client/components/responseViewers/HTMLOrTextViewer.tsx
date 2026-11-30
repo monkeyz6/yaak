@@ -3,7 +3,9 @@ import { getModel, patchModelById } from "@yaakapp-internal/models";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { i18n, useTranslation } from "@yaakapp-internal/i18n";
+import { useAiResponseAnalysis } from "../../hooks/useAiResponseAnalysis";
 import { useCopyHttpResponse } from "../../hooks/useCopyHttpResponse";
+import { useKeyValue } from "../../hooks/useKeyValue";
 import { responseBodyTextQuery, useResponseBodyText } from "../../hooks/useResponseBodyText";
 import { useResponseFilter } from "../../hooks/useResponseFilter";
 import { useSaveResponse } from "../../hooks/useSaveResponse";
@@ -16,10 +18,12 @@ import { recentlyAddedPostActionIdAtom } from "../../lib/postActionHighlight";
 import type { JsonPathAtPosition } from "../../lib/responseJsonPath";
 import { showToast } from "../../lib/toast";
 import type { EditorProps } from "../core/Editor/Editor";
+import { SegmentedControl } from "../core/SegmentedControl";
 import { IconButton } from "../core/IconButton";
 import { setActiveTab } from "../core/Tabs/Tabs";
 import { EmptyStateText } from "../EmptyStateText";
 import { HTTP_REQUEST_TABS_STORAGE_KEY, TAB_POST_RESPONSE } from "../HttpRequestPane";
+import { AiResponseAnalysisView } from "./AiResponseAnalysisView";
 import { TextViewer } from "./TextViewer";
 import { WebPageViewer } from "./WebPageViewer";
 
@@ -78,6 +82,12 @@ function HttpTextViewer({ response, text, language, pretty, className }: HttpTex
   const filteredBody = useResponseBodyText({ response, filter: filter.appliedFilter });
   const saveResponse = useSaveResponse(response);
   const copyResponse = useCopyHttpResponse(response);
+  const aiAnalysis = useAiResponseAnalysis({ response, responseText: text, eventStream: false });
+  const aiViewModeSetting = useKeyValue<"conversation" | "json">({
+    namespace: "no_sync",
+    key: ["ai_response_view_mode", response.requestId],
+    fallback: "conversation",
+  });
   const actionsDisabled = response.state !== "closed" && response.status >= 100;
 
   const handleExtractJsonPath = useCallback(
@@ -134,7 +144,7 @@ function HttpTextViewer({ response, text, language, pretty, className }: HttpTex
     [response.requestId],
   );
 
-  return (
+  const textViewer = (
     <TextViewer
       text={text}
       language={language}
@@ -170,4 +180,38 @@ function HttpTextViewer({ response, text, language, pretty, className }: HttpTex
       onExtractJsonPath={handleExtractJsonPath}
     />
   );
+
+  if (pretty && aiAnalysis != null) {
+    const aiViewMode = aiViewModeSetting.value ?? "conversation";
+    return (
+      <div className="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)]">
+        <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-2 py-1.5">
+          <div className="min-w-0 truncate text-xs text-text-subtle">
+            {t("aiResponse.detected")}
+          </div>
+          <div className="w-fit shrink-0">
+            <SegmentedControl
+              name={`ai-response-view-${response.id}`}
+              label={t("aiResponse.view")}
+              hideLabel
+              size="xs"
+              value={aiViewMode}
+              options={[
+                { value: "conversation", label: t("aiResponse.conversation") },
+                { value: "json", label: t("aiResponse.rawJson") },
+              ]}
+              onChange={(value) => aiViewModeSetting.set(value)}
+            />
+          </div>
+        </div>
+        {aiViewMode === "conversation" ? (
+          <AiResponseAnalysisView analysis={aiAnalysis} renderMarkdown showReasoning />
+        ) : (
+          <div className="min-h-0">{textViewer}</div>
+        )}
+      </div>
+    );
+  }
+
+  return textViewer;
 }

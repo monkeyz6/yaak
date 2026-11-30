@@ -18,7 +18,7 @@ export type SseTextMode =
   | "gemini"
   | "custom_jsonpath";
 
-interface ParsedSsePayload {
+export interface ParsedSsePayload {
   data: string;
   eventType: string;
 }
@@ -174,7 +174,7 @@ function isParsableJson(value: string): boolean {
   }
 }
 
-function parsedPayloadsFromSseText(text: string): ParsedSsePayload[] {
+export function parsedPayloadsFromSseText(text: string): ParsedSsePayload[] {
   const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const events: ParsedSsePayload[] = [];
 

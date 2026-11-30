@@ -2,6 +2,7 @@ import type { HttpResponse } from "@yaakapp-internal/models";
 import { useTranslation } from "@yaakapp-internal/i18n";
 import {
   extractSseValueAtPath,
+  type AiResponseAnalysis,
   type ServerSentEvent,
   type SseTextMode,
 } from "@yaakapp-internal/sse";
@@ -9,16 +10,19 @@ import { HStack, Icon, InlineCode, SplitLayout, VStack } from "@yaakapp-internal
 import classNames from "classnames";
 import type { CSSProperties, ReactNode } from "react";
 import { Fragment, useMemo, useState } from "react";
+import { useAiResponseAnalysis } from "../../hooks/useAiResponseAnalysis";
 import { useKeyValue } from "../../hooks/useKeyValue";
 import { useFormatText } from "../../hooks/useFormatText";
 import { useResponseBodyEventSource } from "../../hooks/useResponseBodyEventSource";
 import { useResponseBodyReadableSseText } from "../../hooks/useResponseBodyReadableSseText";
+import { useResponseBodyBytes } from "../../hooks/useResponseBodyText";
 import {
   sseSummaryResultKeyPathAutocomplete,
   useSseSummaryResultKeyPath,
 } from "../../hooks/useSseSummaryResultKeyPath";
 import { isJSON } from "../../lib/contentType";
 import { EmptyStateText } from "../EmptyStateText";
+import { AiResponseAnalysisView } from "./AiResponseAnalysisView";
 import { Markdown } from "../Markdown";
 import { Button } from "../core/Button";
 import type { DropdownItem } from "../core/Dropdown";
@@ -37,6 +41,7 @@ interface Props {
 }
 
 const DEFAULT_EXTRACTED_TEXT_RATIO = 0.28;
+const DEFAULT_AI_ANALYSIS_RATIO = 0.42;
 
 export function EventStreamViewer({ response }: Props) {
   return (
@@ -83,10 +88,27 @@ function ActualEventStreamViewer({ response }: Props) {
   });
   const customJsonPath = summarySettings.resultKeyPathInputValue.trim();
   const events = useResponseBodyEventSource(response);
+  const responseBodyBytes = useResponseBodyBytes({ response });
+  const responseBodyText = useMemo(
+    () =>
+      responseBodyBytes.data == null
+        ? null
+        : new TextDecoder("utf-8", { fatal: false }).decode(responseBodyBytes.data),
+    [responseBodyBytes.data],
+  );
+  const aiAnalysis = useAiResponseAnalysis({
+    response,
+    responseText: responseBodyText,
+    eventStream: true,
+  });
   const summary = useResponseBodyReadableSseText(response, mode, customJsonPath);
   // In auto mode the panel only appears once an AI stream format is actually detected
   const showExtractedText =
-    mode === "off" ? false : mode === "auto" ? summary.data?.detectedMode != null : true;
+    mode === "off"
+      ? false
+      : mode === "auto"
+        ? summary.data?.detectedMode != null || aiAnalysis != null
+        : true;
   const activeJsonPath = mode === "custom_jsonpath" ? customJsonPath : null;
   const showResultKeyPathWarning =
     showExtractedText &&
@@ -94,6 +116,7 @@ function ActualEventStreamViewer({ response }: Props) {
     summary.data.fragmentCount === 0 &&
     !summary.isFetching &&
     summary.error == null;
+  const aiPanelActive = mode !== "custom_jsonpath" && aiAnalysis != null;
 
   const filterEventPreviews = showExtractedText && filterEventPreviewsSetting.value === true;
   const applyToDetails = showExtractedText && applyToDetailsSetting.value === true;
@@ -192,8 +215,8 @@ function ActualEventStreamViewer({ response }: Props) {
       </HStack>
       <SplitLayout
         layout="vertical"
-        storageKey={`sse_extracted_text::${response.requestId}`}
-        defaultRatio={DEFAULT_EXTRACTED_TEXT_RATIO}
+        storageKey={`${aiPanelActive ? "sse_ai_analysis" : "sse_extracted_text"}::${response.requestId}`}
+        defaultRatio={aiPanelActive ? DEFAULT_AI_ANALYSIS_RATIO : DEFAULT_EXTRACTED_TEXT_RATIO}
         minHeightPx={72}
         resizeHandleClassName="hover:bg-surface-highlight active:bg-surface-highlight"
         firstSlot={({ style }) => (
@@ -249,6 +272,7 @@ function ActualEventStreamViewer({ response }: Props) {
                   mode={mode === "off" ? "auto" : mode}
                   detectedMode={summary.data?.detectedMode ?? null}
                   customJsonPath={customJsonPath}
+                  aiAnalysis={aiPanelActive ? aiAnalysis : null}
                   summary={summary.data?.summary ?? ""}
                   fragmentCount={summary.data?.fragmentCount ?? 0}
                   reasoning={summary.data?.reasoning ?? ""}
@@ -264,6 +288,7 @@ function ActualEventStreamViewer({ response }: Props) {
 }
 
 function SseSummaryFooter({
+  aiAnalysis,
   customJsonPath,
   detectedMode,
   error,
@@ -278,6 +303,7 @@ function SseSummaryFooter({
   style,
   summary,
 }: {
+  aiAnalysis: AiResponseAnalysis | null;
   customJsonPath: string;
   detectedMode: SseTextMode | null;
   error: string | null;
@@ -295,7 +321,8 @@ function SseSummaryFooter({
   const { t } = useTranslation();
   const hasSummary = fragmentCount > 0;
   const hasReasoning = reasoning.length > 0;
-  const detectedFormat = mode === "auto" ? readableModeLabel(detectedMode) : null;
+  const effectiveDetectedMode = detectedMode ?? aiAnalysis?.format ?? null;
+  const detectedFormat = mode === "auto" ? readableModeLabel(effectiveDetectedMode) : null;
   const fixedFormat = mode === "auto" ? null : readableModeLabel(mode);
   const actions = useMemo(
     () => [
@@ -350,12 +377,20 @@ function SseSummaryFooter({
       </div>
       <div
         className={classNames(
-          "min-h-0 py-2 overflow-auto",
+          "min-h-0",
+          aiAnalysis == null && "py-2 overflow-auto",
           (error != null || isLoading || (hasSummary && !renderMarkdown)) && "text-xs",
         )}
       >
         {error != null ? (
           <span className="text-danger">{error}</span>
+        ) : aiAnalysis != null ? (
+          <AiResponseAnalysisView
+            analysis={aiAnalysis}
+            compact
+            renderMarkdown={renderMarkdown}
+            showReasoning={showReasoning}
+          />
         ) : isLoading ? (
           <span className="italic text-text-subtlest">{t("sse.loading")}</span>
         ) : hasSummary || (hasReasoning && showReasoning) ? (
