@@ -635,21 +635,21 @@ async fn run_post_response_actions(
     });
 
     let body_bytes;
-    let body = if is_event_stream {
-        PostActionBody::EventStream
-    } else {
-        match tokio::fs::metadata(body_path).await.map(|m| m.len()) {
-            Ok(len) if len > MAX_POST_ACTION_BODY_BYTES => {
-                PostActionBody::TooLarge { limit: MAX_POST_ACTION_BODY_BYTES }
-            }
-            _ => match tokio::fs::read(body_path).await {
-                Ok(bytes) => {
-                    body_bytes = bytes;
+    let body = match tokio::fs::metadata(body_path).await.map(|m| m.len()) {
+        Ok(len) if len > MAX_POST_ACTION_BODY_BYTES => {
+            PostActionBody::TooLarge { limit: MAX_POST_ACTION_BODY_BYTES }
+        }
+        _ => match tokio::fs::read(body_path).await {
+            Ok(bytes) => {
+                body_bytes = bytes;
+                if is_event_stream {
+                    PostActionBody::EventStream(&body_bytes)
+                } else {
                     PostActionBody::Json(&body_bytes)
                 }
-                Err(err) => PostActionBody::Unreadable(err.to_string()),
-            },
-        }
+            }
+            Err(err) => PostActionBody::Unreadable(err.to_string()),
+        },
     };
 
     let outcomes = execute_post_response_actions(

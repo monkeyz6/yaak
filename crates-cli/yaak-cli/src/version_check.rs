@@ -104,6 +104,12 @@ fn should_skip_check() -> bool {
         return true;
     }
 
+    // zh fork builds are distributed outside npm; upstream's "newer version"
+    // prompt would point users at a CLI without the fork's features
+    if version::cli_version().contains("-zh") {
+        return true;
+    }
+
     std::env::var("CI").is_ok()
 }
 

@@ -17,7 +17,7 @@ pub const MAX_POST_ACTION_BODY_BYTES: u64 = 20 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq)]
 pub enum PostActionBody<'a> {
     Json(&'a [u8]),
-    EventStream,
+    EventStream(&'a [u8]),
     TooLarge { limit: u64 },
     Unreadable(String),
 }
@@ -73,16 +73,9 @@ pub fn execute_post_response_actions(
             .collect();
     };
 
-    let response_body = match body {
-        PostActionBody::Json(bytes) => bytes,
-        PostActionBody::EventStream => {
-            return actions
-                .into_iter()
-                .map(|action| {
-                    failure_for(action, &target, "SSE response bodies are not supported")
-                })
-                .collect();
-        }
+    let (body_bytes, is_event_stream) = match body {
+        PostActionBody::Json(bytes) => (bytes, false),
+        PostActionBody::EventStream(bytes) => (bytes, true),
         PostActionBody::TooLarge { limit } => {
             let message = format!(
                 "Response body exceeds the {} MB limit for post-response actions",
@@ -102,19 +95,43 @@ pub fn execute_post_response_actions(
         }
     };
 
-    let json: Value = match serde_json::from_slice(response_body) {
-        Ok(json) => json,
-        Err(_) => {
+    enum PreparedBody {
+        Single(Value),
+        Events(Vec<Value>),
+    }
+
+    let prepared = if is_event_stream {
+        let events = parse_sse_json_payloads(body_bytes);
+        if events.is_empty() {
             return actions
                 .into_iter()
-                .map(|action| failure_for(action, &target, "Response body is not valid JSON"))
+                .map(|action| failure_for(action, &target, "SSE stream contained no JSON events"))
                 .collect();
+        }
+        PreparedBody::Events(events)
+    } else {
+        match serde_json::from_slice(body_bytes) {
+            Ok(json) => PreparedBody::Single(json),
+            Err(_) => {
+                return actions
+                    .into_iter()
+                    .map(|action| failure_for(action, &target, "Response body is not valid JSON"))
+                    .collect();
+            }
         }
     };
 
     let extracted = actions
         .into_iter()
-        .map(|action| (action, extract_value(action, &json)))
+        .map(|action| {
+            let result = match &prepared {
+                PreparedBody::Single(json) => extract_value(action, json),
+                // Streams accumulate state across events, so the last matching
+                // event holds the final value (eg. usage in the terminal chunk).
+                PreparedBody::Events(events) => extract_value_from_events(action, events),
+            };
+            (action, result)
+        })
         .collect::<Vec<_>>();
 
     query_manager
@@ -219,7 +236,7 @@ fn encrypt_value(
     Ok(tokens.to_string())
 }
 
-fn extract_value(action: &PostResponseAction, json: &Value) -> Result<String, String> {
+fn validate_action(action: &PostResponseAction) -> Result<JsonPath, String> {
     if action.action_type != SET_ENVIRONMENT_VARIABLE {
         return Err(format!("Unsupported post-response action type: {}", action.action_type));
     }
@@ -227,17 +244,97 @@ fn extract_value(action: &PostResponseAction, json: &Value) -> Result<String, St
         return Err("Environment variable name is required".to_string());
     }
 
-    let path = JsonPath::from_str(action.json_path.trim())
-        .map_err(|err| format!("Invalid JSONPath: {err}"))?;
-    let nodes = path.query(json);
-    let Some(value) = nodes.first() else {
-        return Err("JSONPath did not match any values".to_string());
-    };
+    JsonPath::from_str(action.json_path.trim()).map_err(|err| format!("Invalid JSONPath: {err}"))
+}
 
+fn stringify_node(value: &Value) -> Result<String, String> {
     Ok(match value {
         Value::String(value) => value.clone(),
         value => serde_json::to_string(value).map_err(|err| err.to_string())?,
     })
+}
+
+fn extract_value(action: &PostResponseAction, json: &Value) -> Result<String, String> {
+    let path = validate_action(action)?;
+    let nodes = path.query(json);
+    let Some(value) = nodes.first() else {
+        return Err("JSONPath did not match any values".to_string());
+    };
+    stringify_node(value)
+}
+
+fn extract_value_from_events(action: &PostResponseAction, events: &[Value]) -> Result<String, String> {
+    let path = validate_action(action)?;
+    for json in events.iter().rev() {
+        if let Some(value) = path.query(json).first() {
+            return stringify_node(value);
+        }
+    }
+    Err("JSONPath did not match any values".to_string())
+}
+
+/// Lenient SSE parsing mirroring the frontend (`parsedPayloadsFromSseText`):
+/// handles `data:` continuations, pretty-printed payloads following a bare
+/// `data:` line, `[DONE]` sentinels, and bare-JSON blocks. Only payloads that
+/// parse as JSON are kept, since JSONPath cannot match anything else.
+fn parse_sse_json_payloads(bytes: &[u8]) -> Vec<Value> {
+    let text = String::from_utf8_lossy(bytes);
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut payloads = Vec::new();
+
+    for block in normalized.split("\n\n") {
+        let mut data: Vec<&str> = Vec::new();
+        for line in block.split('\n') {
+            if line.starts_with(':') {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("data:") {
+                data.push(rest.strip_prefix(' ').unwrap_or(rest));
+                continue;
+            }
+            // Some servers pretty-print the payload on the lines after a bare `data:` line
+            if !data.is_empty() && looks_like_json_continuation(line) {
+                data.push(line);
+            }
+        }
+
+        let payload = data.join("\n");
+        let payload = payload.trim();
+        if !payload.is_empty() && payload != "[DONE]" {
+            if let Ok(json) = serde_json::from_str::<Value>(payload) {
+                payloads.push(json);
+                continue;
+            }
+        }
+        let raw = block.trim();
+        if !raw.is_empty()
+            && let Ok(json) = serde_json::from_str::<Value>(raw)
+        {
+            payloads.push(json);
+        }
+    }
+
+    payloads
+}
+
+fn looks_like_json_continuation(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.as_bytes();
+    for field in [b"event:" as &[u8], b"id:", b"retry:", b"data:"] {
+        if lower.len() >= field.len() && lower[..field.len()].eq_ignore_ascii_case(field) {
+            return false;
+        }
+    }
+    trimmed.starts_with('{')
+        || trimmed.starts_with('}')
+        || trimmed.starts_with('[')
+        || trimmed.starts_with(']')
+        || trimmed.starts_with('"')
+        || trimmed.starts_with(',')
+        || trimmed.starts_with(':')
 }
 
 fn failure(action: &PostResponseAction, message: &str) -> PostActionOutcome {
@@ -486,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn event_stream_and_oversized_bodies_report_errors() {
+    fn event_stream_without_json_events_and_oversized_bodies_report_errors() {
         let (query_manager, mut request, environment) = setup();
         request.post_response_actions = vec![action("$.token")];
 
@@ -495,12 +592,12 @@ mod tests {
             &request,
             Some(&environment.id),
             200,
-            PostActionBody::EventStream,
+            PostActionBody::EventStream(b"data: [DONE]\n\n"),
             None,
             &UpdateSource::Background,
         );
         assert_eq!(sse[0].status, "error");
-        assert!(sse[0].message.contains("SSE"));
+        assert!(sse[0].message.contains("no JSON events"));
 
         let too_large = execute_post_response_actions(
             &query_manager,
@@ -525,6 +622,99 @@ mod tests {
         );
         assert_eq!(unreadable[0].status, "error");
         assert!(unreadable[0].message.contains("disk gone"));
+    }
+
+    #[test]
+    fn event_stream_extracts_from_terminal_event() {
+        let (query_manager, mut request, environment) = setup();
+        request.post_response_actions = vec![action("$.usage.total_tokens")];
+
+        let stream = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{}}],\"usage\":{\"total_tokens\":165}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let outcomes = execute_post_response_actions(
+            &query_manager,
+            &request,
+            Some(&environment.id),
+            200,
+            PostActionBody::EventStream(stream.as_bytes()),
+            None,
+            &UpdateSource::Background,
+        );
+
+        assert_eq!(outcomes[0].status, "success");
+        let saved = query_manager.connect().get_environment(&environment.id).unwrap();
+        assert_eq!(saved.variables[0].value, "165");
+    }
+
+    #[test]
+    fn event_stream_last_match_wins() {
+        let (query_manager, mut request, environment) = setup();
+        request.post_response_actions = vec![action("$.usage.output_tokens")];
+
+        let stream = concat!(
+            "data: {\"usage\":{\"output_tokens\":1}}\n\n",
+            "data: {\"usage\":{\"output_tokens\":42}}\n\n",
+        );
+        let outcomes = execute_post_response_actions(
+            &query_manager,
+            &request,
+            Some(&environment.id),
+            200,
+            PostActionBody::EventStream(stream.as_bytes()),
+            None,
+            &UpdateSource::Background,
+        );
+
+        assert_eq!(outcomes[0].status, "success");
+        let saved = query_manager.connect().get_environment(&environment.id).unwrap();
+        assert_eq!(saved.variables[0].value, "42");
+    }
+
+    #[test]
+    fn event_stream_parses_bare_data_pretty_printed_json() {
+        let (query_manager, mut request, environment) = setup();
+        request.post_response_actions = vec![action("$.usage.total_tokens")];
+
+        // Aggregator traffic often emits a bare `data:` line followed by
+        // pretty-printed JSON within the same event block
+        let stream = "data:\n{\n  \"choices\": [],\n  \"usage\": {\n    \"total_tokens\": 77\n  }\n}\n\n";
+        let outcomes = execute_post_response_actions(
+            &query_manager,
+            &request,
+            Some(&environment.id),
+            200,
+            PostActionBody::EventStream(stream.as_bytes()),
+            None,
+            &UpdateSource::Background,
+        );
+
+        assert_eq!(outcomes[0].status, "success", "{}", outcomes[0].message);
+        let saved = query_manager.connect().get_environment(&environment.id).unwrap();
+        assert_eq!(saved.variables[0].value, "77");
+    }
+
+    #[test]
+    fn event_stream_reports_unmatched_path() {
+        let (query_manager, mut request, environment) = setup();
+        request.post_response_actions = vec![action("$.missing")];
+
+        let outcomes = execute_post_response_actions(
+            &query_manager,
+            &request,
+            Some(&environment.id),
+            200,
+            PostActionBody::EventStream(b"data: {\"usage\":{\"total_tokens\":1}}\n\n"),
+            None,
+            &UpdateSource::Background,
+        );
+
+        assert_eq!(outcomes[0].status, "error");
+        assert!(outcomes[0].message.contains("did not match"));
+        let saved = query_manager.connect().get_environment(&environment.id).unwrap();
+        assert!(saved.variables.is_empty());
     }
 
     #[test]
