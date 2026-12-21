@@ -101,6 +101,14 @@ impl SyncModel {
     /// Returns `Ok(None)` for files that don't look like Yaak models, and an error for ones that
     /// do but can't be parsed.
     pub fn from_bytes(content: Vec<u8>, file_path: &Path) -> Result<Option<(SyncModel, String)>> {
+        // Model files are always yaml/json, so anything else can be skipped before
+        // touching the content — hashing and UTF-8 scanning large binary files
+        // (eg. database files inside the sync dir) dominated status refresh time.
+        let ext = file_path.extension().unwrap_or_default();
+        if ext != "yml" && ext != "yaml" && ext != "json" {
+            return Ok(None);
+        }
+
         let mut hasher = Sha1::new();
         hasher.update(&content);
         let checksum = hex::encode(hasher.finalize());
@@ -112,19 +120,21 @@ impl SyncModel {
             return Ok(None);
         }
 
-        let ext = file_path.extension().unwrap_or_default();
         let model = if ext == "yml" || ext == "yaml" {
             serde_yaml::from_str::<SyncModel>(&content_str)?
-        } else if ext == "json" {
-            serde_json::from_str::<SyncModel>(&content_str)?
         } else {
-            return Ok(None);
+            serde_json::from_str::<SyncModel>(&content_str)?
         };
 
         Ok(Some((model, checksum)))
     }
 
     pub fn from_file(file_path: &Path) -> Result<Option<(SyncModel, String)>> {
+        // Skip reading the file entirely when the extension rules it out
+        let ext = file_path.extension().unwrap_or_default();
+        if ext != "yml" && ext != "yaml" && ext != "json" {
+            return Ok(None);
+        }
         Self::from_bytes(fs::read(file_path)?, file_path)
     }
 

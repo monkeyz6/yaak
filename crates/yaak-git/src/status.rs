@@ -127,18 +127,25 @@ pub fn git_status(dir: &Path) -> crate::error::Result<GitStatusSummary> {
             continue;
         };
 
-        // Get previous content from Git, if it's in there
-        let prev = match head_tree.clone() {
-            None => None,
-            Some(t) => match t.get_path(&Path::new(&rela_path)) {
-                Ok(entry) => {
-                    let obj = entry.to_object(&repo)?;
-                    let content = obj.as_blob().unwrap().content();
-                    let name = Path::new(entry.name().unwrap_or_default());
-                    SyncModel::from_bytes(content.into(), name).ok().flatten().map(|m| m.0)
-                }
-                Err(_) => None,
-            },
+        // Get previous content from Git, if it's in there. Unchanged files make up
+        // most entries in a large sync dir and their prev is identical to next, so
+        // skip parsing them — the frontend only needs prev for diffs of changed files
+        // and as the model fallback for removed files.
+        let prev = if status == GitStatus::Current {
+            None
+        } else {
+            match head_tree.clone() {
+                None => None,
+                Some(t) => match t.get_path(&Path::new(&rela_path)) {
+                    Ok(entry) => {
+                        let obj = entry.to_object(&repo)?;
+                        let content = obj.as_blob().unwrap().content();
+                        let name = Path::new(entry.name().unwrap_or_default());
+                        SyncModel::from_bytes(content.into(), name).ok().flatten().map(|m| m.0)
+                    }
+                    Err(_) => None,
+                },
+            }
         };
 
         let next = {

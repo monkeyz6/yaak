@@ -106,9 +106,19 @@ export function CheckboxTree<T>(props: Props<T>) {
   );
 }
 
+// Relevance scans the entire subtree, and every rendered row used to redo that
+// scan — quadratic in total. Tree node objects are stable across re-renders (they
+// come from memoized trees), so cache per node identity; rebuilt trees get fresh
+// objects and thus fresh entries, and old ones are garbage-collected.
+const relevanceCache = new WeakMap<object, boolean>();
+
 function hasRelevantNode<T>(
   node: CheckboxTreeNode<T>,
   isRelevant: (node: CheckboxTreeNode<T>) => boolean,
 ): boolean {
-  return isRelevant(node) || node.children.some((c) => hasRelevantNode(c, isRelevant));
+  const hit = relevanceCache.get(node);
+  if (hit != null) return hit;
+  const result = isRelevant(node) || node.children.some((c) => hasRelevantNode(c, isRelevant));
+  relevanceCache.set(node, result);
+  return result;
 }

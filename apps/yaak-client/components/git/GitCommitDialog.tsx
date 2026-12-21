@@ -10,7 +10,7 @@ import type {
   Workspace,
 } from "@yaakapp-internal/models";
 import { Banner, HStack, Icon, InlineCode, SplitLayout } from "@yaakapp-internal/ui";
-import { type ComponentProps, useCallback, useMemo, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useState } from "react";
 import { modelToYaml } from "../../lib/diffYaml";
 import { trackFeatureUsage } from "../../lib/featureFeedback";
 import { resolvedModelName } from "../../lib/resolvedModelName";
@@ -82,12 +82,54 @@ export function GitCommitDialog({ syncDir, onDone, workspace }: Props) {
     }
   };
 
+  // Optimistic staging state: checkboxes reflect the click immediately instead of
+  // waiting for the git mutation + full status refetch round-trip. Entries are
+  // dropped once the refetched status reflects them (or when the mutation fails).
+  const [stagedOverrides, setStagedOverrides] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setStagedOverrides((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      const entries = status.data?.entries ?? [];
+      let changed = false;
+      const next = { ...prev };
+      for (const path of keys) {
+        const entry = entries.find((e) => e.relaPath === path);
+        if (entry != null && entry.staged === prev[path]) {
+          delete next[path];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [status.data]);
+
+  const setOptimisticStaged = useCallback((relaPaths: string[], staged: boolean | null) => {
+    setStagedOverrides((prev) => {
+      const next = { ...prev };
+      for (const path of relaPaths) {
+        if (staged == null) delete next[path];
+        else next[path] = staged;
+      }
+      return next;
+    });
+  }, []);
+
+  const effectiveEntries = useMemo(() => {
+    const entries = status.data?.entries ?? [];
+    if (Object.keys(stagedOverrides).length === 0) return entries;
+    return entries.map((entry) => {
+      const override = stagedOverrides[entry.relaPath];
+      return override == null ? entry : { ...entry, staged: override };
+    });
+  }, [status.data?.entries, stagedOverrides]);
+
   const { internalEntries, externalEntries, allEntries } = useMemo(() => {
     const allEntries = [];
     const yaakEntries = [];
     const externalEntries = [];
 
-    for (const entry of status.data?.entries ?? []) {
+    for (const entry of effectiveEntries) {
       allEntries.push(entry);
       if (entry.next == null && entry.prev == null) {
         externalEntries.push(entry);
@@ -96,17 +138,39 @@ export function GitCommitDialog({ syncDir, onDone, workspace }: Props) {
       }
     }
     return { internalEntries: yaakEntries, externalEntries, allEntries };
-  }, [status.data?.entries]);
+  }, [effectiveEntries]);
 
   const hasAddedAnything = allEntries.find((e) => e.staged) != null;
   const hasAnythingToAdd = allEntries.find((e) => e.status !== "current") != null;
 
   const tree: CommitTreeNode | null = useMemo(() => {
+    // Index entries once by model id and parent id — scanning the full entry list
+    // per node made tree construction quadratic, which dominated render time in
+    // large workspaces.
+    const entryByModelId = new Map<string, (typeof internalEntries)[number]>();
+    const childrenByParentId = new Map<string, (typeof internalEntries)[number][]>();
+    for (const entry of internalEntries) {
+      const model = entry.next ?? entry.prev;
+      if (model == null) continue;
+      entryByModelId.set(model.id, entry);
+      const parentId =
+        "folderId" in model && model.folderId != null
+          ? model.folderId
+          : "workspaceId" in model
+            ? model.workspaceId
+            : null;
+      if (parentId != null) {
+        const siblings = childrenByParentId.get(parentId) ?? [];
+        siblings.push(entry);
+        childrenByParentId.set(parentId, siblings);
+      }
+    }
+
     const next = (
       model: CommitTreeNode["model"],
       ancestors: CommitTreeNode[],
     ): CommitTreeNode | null => {
-      const statusEntry = internalEntries?.find((s) => s.relaPath.includes(model.id));
+      const statusEntry = entryByModelId.get(model.id);
       if (statusEntry == null) {
         return null;
       }
@@ -118,24 +182,12 @@ export function GitCommitDialog({ syncDir, onDone, workspace }: Props) {
         ancestors,
       };
 
-      for (const entry of internalEntries) {
-        const childModel = entry.next ?? entry.prev;
-
-        // Should never happen because we're iterating internalEntries
+      // TODO: Figure out why not all of these show up
+      for (const childEntry of childrenByParentId.get(model.id) ?? []) {
+        const childModel = childEntry.next ?? childEntry.prev;
         if (childModel == null) continue;
-
-        // TODO: Figure out why not all of these show up
-        if ("folderId" in childModel && childModel.folderId != null) {
-          if (childModel.folderId === model.id) {
-            const c = next(childModel, [...ancestors, node]);
-            if (c != null) node.children.push(c);
-          }
-        } else if ("workspaceId" in childModel && childModel.workspaceId === model.id) {
-          const c = next(childModel, [...ancestors, node]);
-          if (c != null) node.children.push(c);
-        } else {
-          // Do nothing
-        }
+        const c = next(childModel, [...ancestors, node]);
+        if (c != null) node.children.push(c);
       }
 
       return node;
@@ -153,22 +205,60 @@ export function GitCommitDialog({ syncDir, onDone, workspace }: Props) {
     return tree == null ? null : toTreeNode(tree);
   }, [tree]);
 
+  // Compute checked status for every node in one bottom-up pass — the naive
+  // implementation rescanned the whole subtree per rendered row (quadratic).
+  const checkedStatusByNode = useMemo(() => {
+    const map = new Map<CommitTreeNode, CheckboxProps["checked"]>();
+    if (tree == null) return map;
+    const compute = (n: CommitTreeNode): { visited: number; checked: number; current: number } => {
+      let visited = 0;
+      let checked = 0;
+      let current = 0;
+      for (const child of n.children) {
+        const r = compute(child);
+        visited += r.visited;
+        checked += r.checked;
+        current += r.current;
+      }
+      visited += 1;
+      if (n.status.status === "current") current += 1;
+      else if (n.status.staged) checked += 1;
+      map.set(n, visited === checked + current ? true : checked === 0 ? false : "indeterminate");
+      return { visited, checked, current };
+    };
+    compute(tree);
+    return map;
+  }, [tree]);
+
+  const stagePaths = useCallback(
+    (relaPaths: string[], staged: boolean) => {
+      setOptimisticStaged(relaPaths, staged);
+      const rollback = () => setOptimisticStaged(relaPaths, null);
+      if (staged) add.mutate({ relaPaths }, { onError: rollback });
+      else unstage.mutate({ relaPaths }, { onError: rollback });
+    },
+    [add.mutate, unstage.mutate, setOptimisticStaged],
+  );
+
   const checkNode = useCallback(
     (treeNode: CommitTreeNode) => {
-      const checked = nodeCheckedStatus(treeNode);
+      const checked = checkedStatusByNode.get(treeNode) ?? false;
       const newChecked = checked === "indeterminate" ? true : !checked;
-      setCheckedAndChildren(treeNode, newChecked, unstage.mutate, add.mutate);
+      const toAdd: string[] = [];
+      const toUnstage: string[] = [];
+      collectStageablePaths(treeNode, newChecked, toAdd, toUnstage);
+      if (toAdd.length > 0) stagePaths(toAdd, true);
+      if (toUnstage.length > 0) stagePaths(toUnstage, false);
       // TODO: Also ensure parents are added properly
     },
-    [add.mutate, unstage.mutate],
+    [checkedStatusByNode, stagePaths],
   );
 
   const checkEntry = useCallback(
     (entry: GitStatusEntry) => {
-      if (entry.staged) unstage.mutate({ relaPaths: [entry.relaPath] });
-      else add.mutate({ relaPaths: [entry.relaPath] });
+      stagePaths([entry.relaPath], !entry.staged);
     },
-    [add.mutate, unstage.mutate],
+    [stagePaths],
   );
 
   const handleSelectChild = useCallback(
@@ -233,10 +323,12 @@ export function GitCommitDialog({ syncDir, onDone, workspace }: Props) {
                 >
                   <CheckboxTree
                     node={treeNode}
-                    checked={(n) => nodeCheckedStatus(n.data)}
+                    checked={(n) => checkedStatusByNode.get(n.data) ?? false}
                     onCheck={(n) => checkNode(n.data)}
                     checkboxTitle={(n) =>
-                      nodeCheckedStatus(n.data) ? t("git.unstageChange") : t("git.stageChange")
+                      (checkedStatusByNode.get(n.data) ?? false)
+                        ? t("git.unstageChange")
+                        : t("git.stageChange")
                     }
                     isRelevant={(n) => n.data.status.status !== "current"}
                     canSelectRow={(n) => n.data.status.status !== "current"}
@@ -378,61 +470,23 @@ function ExternalTreeNode({
   );
 }
 
-function nodeCheckedStatus(root: CommitTreeNode): CheckboxProps["checked"] {
-  let numVisited = 0;
-  let numChecked = 0;
-  let numCurrent = 0;
-
-  const visitChildren = (n: CommitTreeNode) => {
-    numVisited += 1;
-    if (n.status.status === "current") {
-      numCurrent += 1;
-    } else if (n.status.staged) {
-      numChecked += 1;
-    }
-    for (const child of n.children) {
-      visitChildren(child);
-    }
-  };
-
-  visitChildren(root);
-
-  if (numVisited === numChecked + numCurrent) {
-    return true;
-  }
-  if (numChecked === 0) {
-    return false;
-  }
-  return "indeterminate";
-}
-
-function setCheckedAndChildren(
+function collectStageablePaths(
   node: CommitTreeNode,
   checked: boolean,
-  unstage: (args: { relaPaths: string[] }) => void,
-  add: (args: { relaPaths: string[] }) => void,
+  toAdd: string[],
+  toUnstage: string[],
 ) {
-  const toAdd: string[] = [];
-  const toUnstage: string[] = [];
+  for (const child of node.children) {
+    collectStageablePaths(child, checked, toAdd, toUnstage);
+  }
 
-  const next = (node: CommitTreeNode) => {
-    for (const child of node.children) {
-      next(child);
-    }
-
-    if (node.status.status === "current") {
-      // Nothing required
-    } else if (checked && !node.status.staged) {
-      toAdd.push(node.status.relaPath);
-    } else if (!checked && node.status.staged) {
-      toUnstage.push(node.status.relaPath);
-    }
-  };
-
-  next(node);
-
-  if (toAdd.length > 0) add({ relaPaths: toAdd });
-  if (toUnstage.length > 0) unstage({ relaPaths: toUnstage });
+  if (node.status.status === "current") {
+    // Nothing required
+  } else if (checked && !node.status.staged) {
+    toAdd.push(node.status.relaPath);
+  } else if (!checked && node.status.staged) {
+    toUnstage.push(node.status.relaPath);
+  }
 }
 
 function DiffPanel({
