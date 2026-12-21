@@ -19,6 +19,7 @@ export type TreeItemListProps<T extends { id: string }> = Pick<
   | "getItemKey"
   | "getEditOptions"
   | "renderContextMenu"
+  | "resetExpansionOnCollapse"
 > &
   Pick<TreeItemProps<T>, "onClick" | "getContextMenu"> & {
     nodes: SelectableTreeNode<T>[];

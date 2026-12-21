@@ -21,6 +21,7 @@ import {
   grpcConnectionsAtom,
   httpResponsesAtom,
   patchModel,
+  settingsAtom,
   websocketConnectionsAtom,
   workspacesAtom,
 } from "@yaakapp-internal/models";
@@ -132,6 +133,7 @@ function Sidebar({ className }: { className?: string }) {
     });
   }, [folderAuthChips.set, t]);
   const exportFolder = useExportFolder();
+  const settings = useAtomValue(settingsAtom);
   const [hidden, setHidden] = useSidebarHidden();
   const activeWorkspaceId = useAtomValue(activeWorkspaceAtom)?.id;
   const treeId = `tree.${activeWorkspaceId ?? "unknown"}`;
@@ -776,6 +778,7 @@ function Sidebar({ className }: { className?: string }) {
           renderContextMenu={renderContextMenuFn}
           onActivate={handleActivate}
           getEditOptions={getEditOptions}
+          resetExpansionOnCollapse={settings?.sidebarResetExpansionOnCollapse ?? false}
           className="pl-2 pr-3 pt-2 pb-2"
           onDragEnd={handleDragEnd}
         />

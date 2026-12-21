@@ -63,6 +63,25 @@ export function getNodeKey<T extends { id: string }>(a: TreeNode<T>, getItemKey:
   return getItemKey(a.item) + a.hidden;
 }
 
+/**
+ * Collapse a node together with every descendant folder in a single map write,
+ * so re-expanding the node reveals just one level instead of restoring the
+ * subtree's previous expansion state.
+ */
+export function collapseNodeAndDescendants<T extends { id: string }>(
+  collapsed: Record<string, boolean>,
+  node: TreeNode<T>,
+): Record<string, boolean> {
+  const next = { ...collapsed };
+  const mark = (n: TreeNode<T>) => {
+    if (n.children == null) return;
+    next[n.item.id] = true;
+    for (const child of n.children) mark(child);
+  };
+  mark(node);
+  return next;
+}
+
 export function hasAncestor<T extends { id: string }>(node: TreeNode<T>, ancestorId: string) {
   if (node.parent == null) return false;
   if (node.parent.item.id === ancestorId) return true;

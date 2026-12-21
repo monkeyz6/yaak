@@ -472,6 +472,7 @@ export type Settings = {
   interfaceScale: number;
   language: "system" | "en" | "zh-CN";
   openWorkspaceNewWindow: boolean | null;
+  sidebarResetExpansionOnCollapse: boolean;
   proxy: ProxySetting | null;
   themeDark: string;
   themeLight: string;

@@ -12,14 +12,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeSideForDragMove } from "../../lib/dnd";
 import { Icon } from "../Icon";
 import { isLastFocusedFamily, isSelectedFamily } from "./atoms";
-import {
-  useCollapsedAtom,
-  useIsAncestorCollapsed,
-  useIsCollapsed,
-  useSetCollapsed,
-} from "./context";
+import { useCollapsedAtom, useIsAncestorCollapsed, useIsCollapsed } from "./context";
 import type { TreeNode } from "./common";
-import { getNodeKey } from "./common";
+import { collapseNodeAndDescendants, getNodeKey } from "./common";
 import { isImeCompositionEvent } from "./keyboard";
 import type { TreeProps } from "./Tree";
 import { TreeIndentGuide } from "./TreeIndentGuide";
@@ -39,6 +34,7 @@ export type TreeItemProps<T extends { id: string }> = Pick<
   | "getEditOptions"
   | "getItemKey"
   | "renderContextMenu"
+  | "resetExpansionOnCollapse"
 > & {
   node: TreeNode<T>;
   className?: string;
@@ -71,6 +67,7 @@ function TreeItem_<T extends { id: string }>({
   className,
   depth,
   setRef,
+  resetExpansionOnCollapse,
 }: TreeItemProps<T>) {
   const store = useStore();
   const listItemRef = useRef<HTMLLIElement>(null);
@@ -78,7 +75,6 @@ function TreeItem_<T extends { id: string }>({
   const collapsedAtom = useCollapsedAtom();
   const isSelected = useAtomValue(isSelectedFamily({ treeId, itemId: node.item.id }));
   const isCollapsed = useIsCollapsed(node.item.id);
-  const setCollapsed = useSetCollapsed(node.item.id);
   const isLastSelected = useAtomValue(isLastFocusedFamily({ treeId, itemId: node.item.id }));
   const [editing, setEditing] = useState<boolean>(false);
   const [dropHover, setDropHover] = useState<null | "drop" | "animate">(null);
@@ -143,8 +139,15 @@ function TreeItem_<T extends { id: string }>({
   );
 
   const toggleCollapsed = useCallback(() => {
-    setCollapsed((prev) => !prev);
-  }, [setCollapsed]);
+    const prevMap = store.get(collapsedAtom);
+    const key = node.item.id;
+    const nowCollapsed = !prevMap[key];
+    if (nowCollapsed && resetExpansionOnCollapse) {
+      store.set(collapsedAtom, collapseNodeAndDescendants(prevMap, node));
+    } else {
+      store.set(collapsedAtom, { ...prevMap, [key]: nowCollapsed });
+    }
+  }, [collapsedAtom, node, resetExpansionOnCollapse, store]);
 
   const handleSubmitNameEdit = useCallback(
     async (el: HTMLInputElement) => {

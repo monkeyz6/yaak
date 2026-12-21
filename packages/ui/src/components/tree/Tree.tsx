@@ -28,7 +28,13 @@ import { useAtomValue, useStore } from "jotai";
 import { draggingIdsFamily, focusIdsFamily, hoveredParentFamily, selectedIdsFamily } from "./atoms";
 import { type CollapsedAtom, CollapsedAtomContext } from "./context";
 import type { ContextMenuRenderer, TreeNode } from "./common";
-import { closestVisibleNode, equalSubtree, getSelectedItems, hasAncestor } from "./common";
+import {
+  closestVisibleNode,
+  collapseNodeAndDescendants,
+  equalSubtree,
+  getSelectedItems,
+  hasAncestor,
+} from "./common";
 import { TreeDragOverlay } from "./TreeDragOverlay";
 import type { TreeItemClickEvent, TreeItemHandle, TreeItemProps } from "./TreeItem";
 import type { TreeItemListProps } from "./TreeItemList";
@@ -56,6 +62,12 @@ export interface TreeProps<T extends { id: string }> {
     placeholder?: string;
     onChange: (item: T, text: string) => void;
   };
+  /**
+   * When enabled, collapsing a node also collapses every descendant folder, so
+   * re-expanding it reveals just one level instead of restoring the subtree's
+   * previous expansion state.
+   */
+  resetExpansionOnCollapse?: boolean;
 }
 
 export interface TreeHandle {
@@ -83,6 +95,7 @@ function TreeInner<T extends { id: string }>(
     ItemRightSlot,
     root,
     treeId,
+    resetExpansionOnCollapse,
   }: TreeProps<T>,
   ref: Ref<TreeHandle>,
 ) {
@@ -499,13 +512,17 @@ function TreeInner<T extends { id: string }>(
         lastSelectedItem?.node.children != null &&
         collapsed[lastSelectedItem.node.item.id] !== true
       ) {
-        store.set(collapsedAtom, { ...collapsed, [lastSelectedId]: true });
+        if (resetExpansionOnCollapse) {
+          store.set(collapsedAtom, collapseNodeAndDescendants(collapsed, lastSelectedItem.node));
+        } else {
+          store.set(collapsedAtom, { ...collapsed, [lastSelectedId]: true });
+        }
       } else {
         selectParentItem(e);
       }
     },
     { options: {} },
-    [selectableItems, handleSelect],
+    [selectableItems, handleSelect, resetExpansionOnCollapse],
   );
 
   useKeyPressEvent("Escape", async () => {
@@ -716,6 +733,7 @@ function TreeInner<T extends { id: string }>(
     ItemInner,
     ItemLeftSlotInner,
     ItemRightSlot,
+    resetExpansionOnCollapse,
   };
 
   const handleContextMenu = useCallback(

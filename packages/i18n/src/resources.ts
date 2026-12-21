@@ -134,6 +134,10 @@ export const en = {
     wrapLinesDescription: "Wrap long lines in request and response editors.",
     coloredMethods: "Colorize request methods",
     coloredMethodsDescription: "Use method-specific colors for HTTP request methods.",
+    sidebar: "Sidebar",
+    sidebarResetExpansion: "Reset expansion on collapse",
+    sidebarResetExpansionDescription:
+      "Collapsing a folder forgets the expansion of everything inside it, so re-expanding reveals one level at a time.",
     nativeTitlebar: "Native title bar",
     nativeTitlebarDescription: "Use the operating system's standard title bar and window controls.",
     applyRestart: "Apply and Restart",
@@ -1580,6 +1584,10 @@ export const zhCN = {
     wrapLinesDescription: "请求和响应编辑器中的长行自动换行。",
     coloredMethods: "请求方法使用彩色显示",
     coloredMethodsDescription: "为不同 HTTP 请求方法使用不同颜色。",
+    sidebar: "侧边栏",
+    sidebarResetExpansion: "收起时重置展开状态",
+    sidebarResetExpansionDescription:
+      "收起文件夹后遗忘其内部所有展开状态，重新展开时只显示一层，逐层展开。",
     nativeTitlebar: "原生标题栏",
     nativeTitlebarDescription: "使用操作系统的标准标题栏和窗口控件。",
     applyRestart: "应用并重启",

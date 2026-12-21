@@ -96,6 +96,15 @@ export function SettingsInterface() {
           />
         </SettingsSection>
 
+        <SettingsSection title={t("settings.sidebar")}>
+          <ModelSettingRowBoolean
+            model={settings}
+            modelKey="sidebarResetExpansionOnCollapse"
+            title={t("settings.sidebarResetExpansion")}
+            description={t("settings.sidebarResetExpansionDescription")}
+          />
+        </SettingsSection>
+
         <SettingsSection title={t("settings.fonts")}>
           <SettingRow
             title={t("settings.interfaceFont")}
