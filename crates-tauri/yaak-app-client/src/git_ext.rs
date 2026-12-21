@@ -109,17 +109,11 @@ pub async fn cmd_git_pull_merge(dir: &Path, remote: &str, branch: &str) -> Resul
 }
 
 pub async fn cmd_git_add(dir: &Path, rela_paths: Vec<PathBuf>) -> Result<()> {
-    for path in rela_paths {
-        git_add(dir, &path)?;
-    }
-    Ok(())
+    Ok(git_add(dir, &rela_paths)?)
 }
 
 pub async fn cmd_git_unstage(dir: &Path, rela_paths: Vec<PathBuf>) -> Result<()> {
-    for path in rela_paths {
-        git_unstage(dir, &path)?;
-    }
-    Ok(())
+    Ok(git_unstage(dir, &rela_paths)?)
 }
 
 pub async fn cmd_git_reset_changes(dir: &Path) -> Result<()> {

@@ -1,6 +1,8 @@
 use crate::error::Error::{GitRepoNotFound, GitUnknown};
 use crate::error::{Error, Result};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 #[derive(Debug, Clone)]
 pub struct GitRepositoryPaths {
@@ -17,6 +19,22 @@ pub(crate) fn open_repo(dir: &Path) -> crate::error::Result<git2::Repository> {
     }
 }
 
+// Index mutations read-modify-write the git index, so concurrent invocations
+// (eg. rapid checkbox clicks in the commit dialog) clobber each other and
+// silently drop stagings. Serialize them per repository. Each repo leaks one
+// small mutex — bounded by the handful of repos a user syncs.
+static REPO_LOCKS: LazyLock<Mutex<HashMap<PathBuf, &'static Mutex<()>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn lock_repo(dir: &Path) -> MutexGuard<'static, ()> {
+    let key = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let lock: &'static Mutex<()> = {
+        let mut locks = REPO_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        locks.entry(key).or_insert_with(|| Box::leak(Box::new(Mutex::new(()))))
+    };
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn git_repository_paths(dir: &Path) -> Result<GitRepositoryPaths> {
     let repo = open_repo(dir)?;
     let workdir = repo
@@ -24,7 +42,7 @@ pub fn git_repository_paths(dir: &Path) -> Result<GitRepositoryPaths> {
         .ok_or_else(|| Error::GenericError("Git repository does not have a worktree".into()))?
         .to_path_buf();
     Ok(GitRepositoryPaths {
-        workdir,
+        workdir: workdir.clone(),
         gitdir: repo.path().to_path_buf(),
         // Same as gitdir except for linked worktrees, where shared refs and
         // packed-refs live in the main repository's git directory
